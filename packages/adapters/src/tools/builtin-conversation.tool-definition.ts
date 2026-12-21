@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
   BotSecretName,
@@ -377,7 +378,7 @@ export const conversationTools: ConnectorTool[] = [
     get description() {
       const { limit, unit } = botMemoryBudget();
       const allowance = unit === "byte" ? `${limit / 1024} KB` : `${limit}-character`;
-      return `Save lasting facts before replying, including those given only to complete a task. Write one short fact per entry. To replace, supply old_text and new content. Record a decision as it now stands, not a dated log of who approved what when; when memory holds such a log, replace all of it with the current state; keep long approved text in a file and its path here. Skip pending work, promises and one-time details. Keep lasting results such as where work was saved. Operations apply all or none, and the ${allowance} limit counts only the result, so one call can make room and add: remove what ended or is outdated, merge duplicates, rewrite dated histories as how things now stand, or move detail to a file, rather than abbreviating.`;
+      return `Save lasting facts before replying, including those given only to complete a task. Learn preferences from explicit requests and corrections. Silence or a single workaround is insufficient evidence. Keep personal details in the appropriate private scope. Write one short fact per entry. To replace, supply old_text and new content. Record a decision as it now stands, not a dated log of who approved what when; when memory holds such a log, replace all of it with the current state; keep long approved text in a file and its path here. Skip pending work, promises and one-time details. Keep lasting results such as where work was saved. Operations apply all or none, and the ${allowance} limit counts only the result, so one call can make room and add: remove what ended or is outdated, merge duplicates, rewrite dated histories as how things now stand, or move detail to a file, rather than abbreviating.`;
     },
     inputSchema: z.toJSONSchema(RememberInputSchema, { io: "input" }),
   },

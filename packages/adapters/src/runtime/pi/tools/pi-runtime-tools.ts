@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import type {
@@ -348,6 +349,9 @@ function toAgentTool(
         return {
           name: String(raw.name ?? "helper"),
           task: String(raw.task ?? ""),
+          ...(raw.role ? { role: String(raw.role) } : {}),
+          ...(raw.resume_from ? { resume_from: String(raw.resume_from) } : {}),
+          ...(raw.queue_if_busy === true ? { queue_if_busy: true } : {}),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
           model_id: String(raw.model_id ?? ""),

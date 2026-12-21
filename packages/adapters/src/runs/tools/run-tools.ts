@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, toolResultTaintsRun } from "@rakazo/core";
 import {
@@ -35,6 +36,7 @@ import {
 } from "../../routines/items/routine-items.js";
 import { ROUTINE_ITEMS_TOOL } from "../../routines/items/routine-items.tool-definition.js";
 import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiative.js";
+import { helperReadAllowed, restrictedHelper } from "../../tasks/background-helpers.js";
 import { macAppTools } from "../../tools/builtin.tool-definition.js";
 import { EMAIL_ADDRESS_SETUP } from "../../tools/builtin-memory.tool-definition.js";
 import type { RunContext } from "../assembly/run-context.js";
@@ -309,6 +311,12 @@ async function dispatchTool(
     return refused;
   };
   const refuse = logRefusal;
+  if (
+    restrictedHelper(ctx.run) &&
+    (!helperReadAllowed(name) || !ctx.tools.builtins.some((tool) => tool.name === name))
+  ) {
+    return refuse(refusal("helper_tool_unavailable", "This helper only has inspection tools."));
+  }
   if (!strategicInitiativeToolAllowed(name, ctx.run)) {
     return refuse(
       refusal(

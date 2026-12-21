@@ -1,3 +1,4 @@
+// Modified in this fork for portable memory and ranked search.
 import type {
   AdapterContext,
   MemoryCommitRequest,
@@ -59,21 +60,38 @@ export class MarkdownMemoryStore implements MemoryStore {
     request: MemorySearchRequest,
     context: AdapterContext,
   ): Promise<MemorySearchResult[]> {
-    const documents = await this.prisma.memoryDocument.findMany({
-      where: {
-        spaceId: context.spaceId,
-        ...(request.scope === "all" ? {} : { scope: request.scope }),
-        ...(request.botId ? { botId: request.botId } : {}),
-      },
-    });
-    const q = request.query.toLowerCase();
-    return documents
-      .filter((doc) => doc.content.toLowerCase().includes(q) || doc.path.toLowerCase().includes(q))
-      .map((doc) => ({
-        path: doc.path,
-        snippet: snippet(doc.content, q),
-        score: 1,
-      }));
+    const q = request.query.trim().toLowerCase();
+    if (!q) return [];
+    // Content is encrypted at rest. Read through Prisma's decryption layer in bounded
+    // pages, retaining the most recent matches in each rank instead of all documents.
+    const ranks: MemorySearchResult[][] = [[], [], []];
+    let cursor: string | undefined;
+    const limit = 50;
+    while (true) {
+      context.signal.throwIfAborted();
+      const docs = await this.prisma.memoryDocument.findMany({
+        where: {
+          spaceId: context.spaceId,
+          scope: request.scope === "all" ? { in: ["bot", "user"] } : request.scope,
+          ...(request.botId ? { botId: request.botId } : {}),
+        },
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        take: limit,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const doc of docs) {
+        const path = doc.path.toLowerCase();
+        const score =
+          path === q ? 3 : path.includes(q) ? 2 : doc.content.toLowerCase().includes(q) ? 1 : 0;
+        if (!score) continue;
+        const rank = ranks[3 - score]!;
+        if (rank.length < limit)
+          rank.push({ path: doc.path, snippet: snippet(doc.content, q), score });
+      }
+      if (docs.length < limit || ranks[0]!.length === limit) break;
+      cursor = docs.at(-1)!.id;
+    }
+    return ranks.flat().slice(0, limit);
   }
 
   async commit(request: MemoryCommitRequest, context: MemoryEditContext): Promise<MemoryRevision> {
@@ -81,51 +99,56 @@ export class MarkdownMemoryStore implements MemoryStore {
     // A save replaces the current content and appends its history atomically.
     // Conflicts retry the whole transaction so revision numbers use fresh state.
     return withTransactionRetry(() =>
-      this.prisma.$transaction(
-        async (tx) => {
-          if (context.manualEdit && request.scope === "bot" && request.botId)
-            await assertCanChangeLockedBot(tx, context, request.botId);
-          const existing = await tx.memoryDocument.findFirst({
-            where: {
-              spaceId: context.spaceId,
-              scope: request.scope,
-              botId: request.botId ?? null,
-              path: request.path,
-            },
-          });
-          if (request.expectedRevision !== undefined) {
-            const live = existing?.revision ?? 0;
-            if (live !== request.expectedRevision) throw new MemoryRevisionConflictError();
-          }
-          const doc = existing
-            ? await tx.memoryDocument.update({
-                where: { id: existing.id },
-                data: { content: request.content, revision: existing.revision + 1 },
-              })
-            : await tx.memoryDocument.create({
-                data: {
-                  spaceId: context.spaceId,
-                  userId: context.userId,
-                  botId: request.botId,
-                  scope: request.scope,
-                  path: request.path,
-                  content: request.content,
-                },
-              });
-          await tx.memoryRevision.create({
-            data: {
-              documentId: doc.id,
-              revision: doc.revision,
-              content: request.content,
-              sourceRunId: request.sourceRunId,
-              sourceThreadId: request.sourceThreadId,
-            },
-          });
-          return { id: doc.id, path: doc.path, revision: doc.revision, content: doc.content };
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-      ),
+      this.prisma.$transaction((tx) => this.saveDocument(tx, request, context), {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      }),
     );
+  }
+
+  private async saveDocument(
+    tx: Prisma.TransactionClient,
+    request: MemoryCommitRequest,
+    context: MemoryEditContext,
+  ) {
+    if (context.manualEdit && request.scope === "bot" && request.botId)
+      await assertCanChangeLockedBot(tx, context, request.botId);
+    const existing = await tx.memoryDocument.findFirst({
+      where: {
+        spaceId: context.spaceId,
+        scope: request.scope,
+        botId: request.botId ?? null,
+        path: request.path,
+      },
+    });
+    if (request.expectedRevision !== undefined) {
+      const live = existing?.revision ?? 0;
+      if (live !== request.expectedRevision) throw new MemoryRevisionConflictError();
+    }
+    const doc = existing
+      ? await tx.memoryDocument.update({
+          where: { id: existing.id },
+          data: { content: request.content, revision: existing.revision + 1 },
+        })
+      : await tx.memoryDocument.create({
+          data: {
+            spaceId: context.spaceId,
+            userId: context.userId,
+            botId: request.botId,
+            scope: request.scope,
+            path: request.path,
+            content: request.content,
+          },
+        });
+    await tx.memoryRevision.create({
+      data: {
+        documentId: doc.id,
+        revision: doc.revision,
+        content: request.content,
+        sourceRunId: request.sourceRunId,
+        sourceThreadId: request.sourceThreadId,
+      },
+    });
+    return { id: doc.id, path: doc.path, revision: doc.revision, content: doc.content };
   }
 
   private commitMember(
@@ -207,12 +230,24 @@ export class MarkdownMemoryStore implements MemoryStore {
     request: MemoryExportRequest,
     context: AdapterContext,
   ): AsyncIterable<PortableFile> {
-    const snapshot = await this.read(
-      { scope: request.scope === "all" ? "user" : request.scope, botId: request.botId },
-      context,
-    );
-    for (const doc of snapshot.documents) {
-      yield { path: doc.path, content: new TextEncoder().encode(doc.content) };
+    const documents = await this.prisma.memoryDocument.findMany({
+      where: {
+        spaceId: context.spaceId,
+        scope: request.scope === "all" ? { in: ["user", "bot"] } : request.scope,
+        ...(request.botId ? { botId: request.botId } : {}),
+      },
+      orderBy: [{ scope: "asc" }, { botId: "asc" }, { path: "asc" }],
+    });
+    for (const doc of documents) {
+      validatePath(doc.path);
+      let path = doc.path;
+      if (doc.scope === "bot") {
+        if (!doc.botId) throw new Error("Bot memory needs a bot");
+        path = `${ARCHIVE}bot/${encodeURIComponent(doc.botId)}/${path}`;
+      } else if (path.startsWith(ARCHIVE)) {
+        path = `${ARCHIVE}user/${path}`;
+      }
+      yield { path, content: new TextEncoder().encode(doc.content) };
     }
   }
 
@@ -220,20 +255,55 @@ export class MarkdownMemoryStore implements MemoryStore {
     files: AsyncIterable<PortableFile>,
     context: AdapterContext,
   ): Promise<MemoryRevision> {
-    let last: MemoryRevision | undefined;
+    // Consume the stream before opening a transaction. The batch must be replayable on conflict.
+    const batch: MemoryCommitRequest[] = [];
+    const seen = new Set<string>();
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     for await (const file of files) {
-      last = await this.commit(
-        {
-          scope: "user",
-          path: file.path,
-          content: new TextDecoder().decode(file.content),
-        },
-        context,
-      );
+      context.signal.throwIfAborted();
+      const target = archiveTarget(file.path);
+      const key = JSON.stringify(target);
+      if (seen.has(key)) throw new Error("Duplicate memory document");
+      seen.add(key);
+      batch.push({ ...target, content: decoder.decode(file.content) });
     }
-    if (!last) throw new Error("No memory files to import");
-    return last;
+    if (!batch.length) throw new Error("No memory files to import");
+    return withTransactionRetry(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          let last: MemoryRevision | undefined;
+          for (const request of batch) {
+            context.signal.throwIfAborted();
+            last = await this.saveDocument(tx, request, { ...context, manualEdit: true });
+          }
+          return last!;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 20000 },
+      ),
+    );
   }
+}
+
+const ARCHIVE = ".rakazo-memory-v1/";
+
+function validatePath(path: string) {
+  if (
+    path.includes("\\") ||
+    path.includes("\0") ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
+  ) {
+    throw new Error("Invalid memory document path");
+  }
+}
+
+function archiveTarget(path: string): Omit<MemoryCommitRequest, "content"> {
+  validatePath(path);
+  if (!path.startsWith(ARCHIVE)) return { scope: "user", path };
+  const [scope, owner, ...parts] = path.slice(ARCHIVE.length).split("/");
+  if (scope === "user" && owner) return { scope, path: [owner, ...parts].join("/") };
+  if (scope === "bot" && owner && parts.length)
+    return { scope, botId: decodeURIComponent(owner), path: parts.join("/") };
+  throw new Error("Invalid memory archive entry");
 }
 
 function snapshotDocument(doc: {

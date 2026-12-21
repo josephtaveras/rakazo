@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { BACKGROUND_HELPER_TRIGGER, locationSecrets } from "@rakazo/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -472,6 +473,20 @@ describe("isToolError", () => {
     expect(isToolError({ terminate: true, details: { refused: "repeat" } })).toBe(false);
     expect(isToolError({ terminate: true, details: { refused: "owner-settings" } })).toBe(false);
   });
+});
+
+describe("inspection-only helpers", () => {
+  it.each(["shell", "write_file", "catalog_execute", "gmail_send", "run_subagent", "remember"])(
+    "refuses %s even when a runtime emits a hidden tool",
+    async (name) => {
+      const ctx = {
+        ...dispatchContext(false),
+        run: { trigger: "helper", clientNonce: "background-helper-read:test" },
+      };
+      expect(await applyTool(ctx as never, name, {}, "call")).toHaveProperty("error");
+      expect(audited).toEqual([]);
+    },
+  );
 });
 
 describe("daily check-in dispatch restriction", () => {

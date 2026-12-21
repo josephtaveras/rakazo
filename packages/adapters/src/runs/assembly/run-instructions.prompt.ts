@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { escapePromptData, FLEET_WRITE_TOOL_NAMES } from "@rakazo/contracts";
 import { runReadsThreadHistory, toolRequiresExplicitApproval } from "@rakazo/core";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
@@ -521,6 +522,7 @@ export function userTurnInstructions(parts: {
   followUpsOffered?: boolean;
   /** Whether this turn may start a background helper (only in the bot's own app chat). */
   backgroundHelpersAllowed?: boolean;
+  reviewOnly?: boolean;
   memoryRecallOffered?: boolean;
   userComputer?: UserComputerState;
 }): (string | undefined)[] {
@@ -562,9 +564,11 @@ export function userTurnInstructions(parts: {
     offeredBuiltinClause(
       parts.disabledBuiltinTools,
       "run_subagent",
-      parts.backgroundHelpersAllowed
-        ? "run_subagent hands work to a helper and returns at once; its result comes back later. End your turn when nothing else needs doing. Wait for the results you need before a final answer, combine related ones, and honor newer instructions or cancellation. Subagents act under the applicable permissions and can request approval in this chat."
-        : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
+      parts.reviewOnly
+        ? "Only one read-only verifier may be delegated here. Give it the original acceptance criteria and evidence to inspect. Report unresolved gaps."
+        : parts.backgroundHelpersAllowed
+          ? "Handle simple work directly. Batch independent reads. For substantial independent work, use run_subagent in parallel when useful or explicitly requested. Assign distinct scopes, evidence and acceptance checks. Choose researcher for evidence, planner for dependencies and implementer for changes needing independent review. Use queue_if_busy for overflow. Keep dependent actions and shared-screen edits in order. Continue independent work without duplicating assignments. Helpers return asynchronously under existing approvals. End your turn when only waiting. Honor changes and cancellations. Verify evidence, reconcile conflicts and report gaps before one final answer."
+          : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
     ),
     parts.botDirectory,
     offeredBuiltinClause(

@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { runContinueJob } from "@rakazo/adapter-kit";
 import { settleRunSubagents } from "@rakazo/core";
 import type * as Db from "@rakazo/db";
@@ -8,7 +9,7 @@ import type { RunContext } from "../runs/assembly/run-context.js";
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
 import { messagingTools } from "../runs/tools/run-tools-messaging.js";
 import { fleetTools } from "../tools/builtin-fleet.tool-definition.js";
-import { returnHelperOutcome, startBackgroundHelper } from "./background-helpers.js";
+import { helperReport, returnHelperOutcome, startBackgroundHelper } from "./background-helpers.js";
 import { HELPER_MODEL_DECLINED, startedNote } from "./background-helpers.prompt.js";
 
 vi.mock("@rakazo/db", async (original) => ({
@@ -150,6 +151,18 @@ describe("starting a background helper", () => {
     expect(h.prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       timeout: 20_000,
     });
+  });
+
+  it("accepts overflow only on request and bounds the backlog", async () => {
+    const h = harness({ helperStatuses: Array(4).fill("running") });
+    await expect(
+      startBackgroundHelper(h.ctx, { ...START, queueIfBusy: true }),
+    ).resolves.toMatchObject({ ok: true, queued: true });
+    const full = harness({ helperStatuses: Array(36).fill("queued") });
+    await expect(
+      startBackgroundHelper(full.ctx, { ...START, queueIfBusy: true }),
+    ).resolves.toHaveProperty("error");
+    expect(full.createRun).not.toHaveBeenCalled();
   });
 
   it("refuses a fifth working helper, but not while the others only wait on questions", async () => {
@@ -426,6 +439,27 @@ describe("starting a background helper", () => {
         },
       },
     });
+  });
+});
+
+describe("specialist reports", () => {
+  it("keeps blockers even after oversized evidence and rejects unsupported passes", () => {
+    const report = {
+      summary: "review",
+      outcome: "completed",
+      evidence: "x".repeat(18000),
+      changes: "",
+      blockers: "failed tests",
+    };
+    const result = helperReport("verifier", JSON.stringify(report));
+    expect(result?.outcome).toBe("requires_work");
+    expect(result?.blockers).toBe("failed tests");
+    expect(result?.evidence.length).toBeLessThanOrEqual(5000);
+    expect(
+      helperReport("verifier", JSON.stringify({ ...report, evidence: "", blockers: "" }))?.outcome,
+    ).toBe("blocked");
+    expect(helperReport("verifier", "PASS")?.outcome).toBe("blocked");
+    expect(helperReport("general", "old result")).toBeUndefined();
   });
 });
 

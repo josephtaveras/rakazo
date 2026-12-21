@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { describe, expect, it } from "vitest";
 import { helperResultText } from "./pi-runtime-subagent.js";
 
@@ -12,7 +13,9 @@ describe("helper result text", () => {
   it("clips a long result without a stop text to the limit", () => {
     const text = helperResultText("x".repeat(500), undefined, limit);
     expect(text).toHaveLength(limit);
-    expect(text.endsWith("…")).toBe(true);
+    const report = helperResultText(`${"x".repeat(500)}Blocked: no access`, undefined, limit);
+    expect(report).toContain("…");
+    expect(report.endsWith("Blocked: no access")).toBe(true);
   });
 
   it("keeps the whole stop text and shortens only the narration before it", () => {

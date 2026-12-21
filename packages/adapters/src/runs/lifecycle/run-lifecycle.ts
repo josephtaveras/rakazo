@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import {
   SandboxDiskTooLargeError,
   SandboxRateLimitError,
@@ -41,6 +42,7 @@ import {
 import { withComputerScreenAvailability } from "../../computers/screens/computer-screens.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
+import { maxParallelSubagents } from "../../runtime/pi/tools/pi-runtime-subagent.js";
 import { VaultKeyUnavailableError } from "../../secrets/bot-secrets.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
 import {
@@ -317,6 +319,22 @@ export async function startNextWaitingRun(
   if (next) await wakeRun(deps.jobs, next.id);
 }
 
+async function wakeQueuedHelpers(deps: ExecutorDeps, botId: string, releasedBy: string) {
+  const ready = await deps.prisma.run.findMany({
+    where: {
+      botId,
+      trigger: BACKGROUND_HELPER_TRIGGER,
+      status: "queued",
+      id: { not: releasedBy },
+      OR: [{ wakeAt: null }, { wakeAt: { lte: new Date() } }],
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: Math.min(maxParallelSubagents(), 32),
+    select: { id: true },
+  });
+  await Promise.all(ready.map((row) => wakeRun(deps.jobs, row.id)));
+}
+
 /** Open the model only while this worker still owns the running lease. */
 export function mayOpenModelStream(
   run: { status: string; leaseOwner: string | null; leaseFence: number | null } | null,
@@ -540,6 +558,26 @@ export async function claimRun(
         // so the run sees the committed follow-up, or its own claim is seen by follow-up creation.
         if (waitsForChat) {
           await tx.$queryRaw`SELECT id FROM threads WHERE id = ${run.threadId} FOR NO KEY UPDATE`;
+        }
+        // A helper can outlive its parent or resume after a human reply. Recheck capacity
+        // under the same per-bot lock as admission, even when two workers wake together.
+        if (run.trigger === BACKGROUND_HELPER_TRIGGER) {
+          await tx.$queryRaw`SELECT id FROM bots WHERE id = ${run.botId} FOR UPDATE`;
+          const active = await tx.run.count({
+            where: {
+              botId: run.botId,
+              trigger: BACKGROUND_HELPER_TRIGGER,
+              id: { not: run.id },
+              status: { in: ["leased", "running", "waiting_takeover"] },
+            },
+          });
+          if (
+            active >= maxParallelSubagents() &&
+            run.status !== "waiting_takeover" &&
+            run.status !== "running" &&
+            run.status !== "leased"
+          )
+            return { count: 0 };
         }
         const now = new Date();
         const claimed = await tx.run.updateMany({
@@ -799,6 +837,9 @@ export async function finishRunAttempt(
     }
   }
   if (!deps.shutdownSignal?.aborted && !lease.handedBack) {
+    if (run.trigger === BACKGROUND_HELPER_TRIGGER) {
+      await bestEffort("refill available helper slots", wakeQueuedHelpers(deps, run.botId, runId));
+    }
     await bestEffort("start runs waiting on the chat", startRunsWaitingOnChat(deps, run));
   }
   if (deps.shutdownSignal?.aborted) {

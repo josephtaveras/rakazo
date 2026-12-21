@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { APP_USAGE_TODAY, disabledBuiltinToolSet } from "@rakazo/contracts";
@@ -77,7 +78,7 @@ import {
   currentTurnFilesInstruction,
   recentThreadFilesInstruction,
 } from "../../storage/thread-artifacts.prompt.js";
-import { helperToolAllowed } from "../../tasks/background-helpers.js";
+import { helperToolAllowed, restrictedHelper } from "../../tasks/background-helpers.js";
 import { TASK_CATALOG_GUIDANCE } from "../../tasks/task-catalog.prompt.js";
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
@@ -877,11 +878,10 @@ export async function selectRunTools(
       emailInbox,
       emailClaimable: Boolean(deps.inboundEmailDomain) && !emailName && run.userId === bot.userId,
       emailSend: Boolean(deps.email),
-    }).filter((tool) => helperToolAllowed(tool.name, run.trigger)),
-    // Cross-owner agent connections only exist for chat-linked bots. The chat link is its
-    // creator's, and a connected agent's messages run as them, so only their runs may
-    // open, approve or use one.
-    ...(run.userId === bot.userId &&
+    }).filter((tool) => helperToolAllowed(tool.name, run.trigger, run.clientNonce)),
+    // Connected agents act as the chat link's creator. Only that owner's runs may use them.
+    ...(!restrictedHelper(run) &&
+    run.userId === bot.userId &&
     !ownerComputerRoutine &&
     !privateMemberUserId &&
     offersAgentConnectionTools({
@@ -896,14 +896,14 @@ export async function selectRunTools(
     trigger: run.trigger,
     clientNonce: run.clientNonce,
   });
-  // Connector and MCP results are other services' text, which a routine with its owner's computer
-  // never reads (see selectBuiltinToolsForRun's ownPromptOnly).
-  const exposedConnectorTools = ownerComputerRoutine
-    ? []
-    : discovered.flatMap((tool) => {
-        const name = dispatchToolName(tool);
-        return name ? [{ ...tool, name }] : [];
-      });
+  // Owner-computer routines and inspection helpers both exclude connector tools.
+  const exposedConnectorTools =
+    ownerComputerRoutine || restrictedHelper(run)
+      ? []
+      : discovered.flatMap((tool) => {
+          const name = dispatchToolName(tool);
+          return name ? [{ ...tool, name }] : [];
+        });
   const strategicConnectorTools = filterStrategicInitiativeTools(exposedConnectorTools, {
     trigger: run.trigger,
     clientNonce: run.clientNonce,

@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { posix } from "node:path";
 import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
 import {
@@ -299,6 +300,9 @@ export const messagingTools: ToolHandlers = {
           String(args.name ?? "helper")
             .trim()
             .slice(0, 80) || "helper",
+        role: String(args.role ?? "general"),
+        resumeFrom: String(args.resume_from ?? "").trim(),
+        queueIfBusy: args.queue_if_busy === true,
         task: redactSecrets(String(args.task ?? "").trim(), ctx.secrets),
         instructions: redactSecrets(String(args.instructions ?? "").trim(), ctx.secrets),
         modelProvider: String(args.model_provider ?? "").trim(),

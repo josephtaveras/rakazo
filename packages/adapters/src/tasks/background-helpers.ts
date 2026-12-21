@@ -1,5 +1,11 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { MessageBlock } from "@rakazo/contracts";
-import { canonicalPiProviderId, MCP_APP_MIME_TYPE } from "@rakazo/contracts";
+import {
+  canonicalPiProviderId,
+  HelperReport,
+  HelperRole,
+  MCP_APP_MIME_TYPE,
+} from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   HELPER_RESULT_TRIGGER,
@@ -34,7 +40,9 @@ import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
 import { helperResultText, maxParallelSubagents } from "../runtime/pi/tools/pi-runtime-subagent.js";
 import {
   backgroundHelperLimitNote,
+  EMPTY_HELPER_REPORT,
   HELPER_MODEL_DECLINED,
+  HELPER_QUEUED,
   helperPrompt,
   resultPrompt,
   SUBAGENT_DELEGATION_UNAVAILABLE,
@@ -42,6 +50,46 @@ import {
 } from "./background-helpers.prompt.js";
 
 const RESULT_LIMIT = 12_000;
+
+/** Keep each field independently bounded so long evidence cannot displace a blocker. */
+export function helperReport(role: HelperRole | undefined, text: string): HelperReport | undefined {
+  if (!role || role === "general") return;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Older runtimes can still finish in plain text.
+    value = undefined;
+  }
+  const parsed = HelperReport.safeParse(value);
+  if (!parsed.success) {
+    if (role !== "verifier") return;
+    return {
+      outcome: "blocked",
+      summary: "Verification returned no structured verdict.",
+      evidence: helperResultText(text, undefined, 5000),
+      changes: "",
+      blockers: "Unverified result.",
+    };
+  }
+  const { outcome, summary, evidence, changes, blockers } = parsed.data;
+  const missingProof = role === "verifier" && outcome === "completed" && !evidence.trim();
+  return {
+    outcome: missingProof
+      ? "blocked"
+      : outcome === "completed" && blockers.trim()
+        ? "requires_work"
+        : outcome,
+    summary: helperResultText(summary, undefined, 2000),
+    evidence: helperResultText(evidence, undefined, 5000),
+    changes: helperResultText(changes, undefined, 2000),
+    blockers: helperResultText(
+      blockers || (missingProof ? "Missing verification evidence." : ""),
+      undefined,
+      2500,
+    ),
+  };
+}
 /**
  * A helper works unattended through one long turn, so nothing else bounds it: no person ends it,
  * and a model with a large window would carry every tool result whole until that window fills.
@@ -55,14 +103,54 @@ type HelperDeps = Pick<ExecutorDeps, "prisma"> & {
 };
 type HelperBlock = Extract<MessageBlock, { kind: "subagent" }>;
 
-/** Delegation has one behavior in every conversation, without recursive result chains. */
-export function backgroundHelpersAllowed(turn: { trigger: string }): boolean {
-  return turn.trigger !== HELPER_RESULT_TRIGGER && isConversationalRun(turn.trigger);
+// Only the server creates a review turn. Its single verifier cannot start another review.
+const MAX_QUEUED_HELPERS = 32;
+const REVIEW_PREFIX = "helper-result:review:";
+export function isReviewTurn(run: { trigger: string; clientNonce?: string | null }) {
+  return (
+    run.trigger === HELPER_RESULT_TRIGGER && Boolean(run.clientNonce?.startsWith(REVIEW_PREFIX))
+  );
+}
+
+const READ_PREFIX = "background-helper-read:";
+const READ_TOOLS = new Set([
+  "list_files",
+  "read_file",
+  "web_search",
+  "web_fetch",
+  "browser_snapshot",
+  "computer_observe",
+  "recall_memory",
+  "ticket_get",
+  "board_tickets",
+]);
+export function restrictedHelper(run: { trigger: string; clientNonce?: string | null }) {
+  return (
+    run.trigger === BACKGROUND_HELPER_TRIGGER && Boolean(run.clientNonce?.startsWith(READ_PREFIX))
+  );
+}
+export function helperReadAllowed(name: string) {
+  return READ_TOOLS.has(name);
+}
+
+export function backgroundHelpersAllowed(turn: {
+  trigger: string;
+  clientNonce?: string | null;
+}): boolean {
+  return (
+    isReviewTurn(turn) ||
+    (turn.trigger !== HELPER_RESULT_TRIGGER && isConversationalRun(turn.trigger))
+  );
 }
 
 /** A run that cannot start helpers is not offered them, and only one that talks can stop them. */
-export function helperToolAllowed(tool: string, trigger: string): boolean {
-  if (tool === "run_subagent") return backgroundHelpersAllowed({ trigger });
+export function helperToolAllowed(
+  tool: string,
+  trigger: string,
+  clientNonce?: string | null,
+): boolean {
+  if (restrictedHelper({ trigger, clientNonce })) return helperReadAllowed(tool);
+  if (tool === "run_subagent") return backgroundHelpersAllowed({ trigger, clientNonce });
   return tool !== "stop_subagent" || isConversationalRun(trigger);
 }
 
@@ -114,6 +202,9 @@ export async function startBackgroundHelper(
     instructions: string;
     modelProvider: string;
     modelId: string;
+    role?: string;
+    resumeFrom?: string;
+    queueIfBusy?: boolean;
     executionId: string;
     effectKey: string;
   },
@@ -124,6 +215,13 @@ export async function startBackgroundHelper(
       error: SUBAGENT_DELEGATION_UNAVAILABLE,
     };
   }
+  const parsedRole = HelperRole.safeParse(input.role ?? "general");
+  if (!parsedRole.success) return { error: "Unknown helper role" };
+  const role = parsedRole.data;
+  const review = isReviewTurn(run);
+  if (review && (role !== "verifier" || !run.delegatedFromRunId))
+    return { error: SUBAGENT_DELEGATION_UNAVAILABLE };
+  const readOnly = role !== "general" && role !== "implementer";
   if (Boolean(input.modelProvider) !== Boolean(input.modelId)) {
     return { error: "model_provider and model_id must both be set" };
   }
@@ -136,7 +234,8 @@ export async function startBackgroundHelper(
     modelProvider = resolved.provider;
     modelId = resolved.model;
   }
-  const clientNonce = `background-helper:${input.effectKey}`;
+  const prefix = readOnly ? READ_PREFIX : "background-helper:";
+  const clientNonce = prefix + (review ? `review:${run.delegatedFromRunId}` : input.effectKey);
   const started = (id: string | null) => ({
     ok: true as const,
     ...(id ? { id } : {}),
@@ -146,6 +245,7 @@ export async function startBackgroundHelper(
   const card: HelperBlock = {
     kind: "subagent",
     agentId: input.executionId,
+    role,
     name: input.name,
     task: input.task,
     status: "running",
@@ -160,7 +260,14 @@ export async function startBackgroundHelper(
     // on a question does no work and may wait for days, so it takes no place.
     await tx.$queryRaw`SELECT id FROM bots WHERE id = ${bot.id} FOR UPDATE`;
     const earlier = await tx.run.findFirst({
-      where: { spaceId: run.spaceId, clientNonce },
+      where: {
+        spaceId: run.spaceId,
+        botId: bot.id,
+        trigger: BACKGROUND_HELPER_TRIGGER,
+        clientNonce: review
+          ? clientNonce
+          : { in: [`background-helper:${input.effectKey}`, READ_PREFIX + input.effectKey] },
+      },
       select: { sourceMessageId: true },
     });
     if (earlier) return { cardId: earlier.sourceMessageId, helperRunId: undefined };
@@ -171,7 +278,38 @@ export async function startBackgroundHelper(
         status: { in: [...QUEUE_HOLDING_RUN_STATUSES] },
       },
     });
-    if (running >= maxParallelSubagents()) return "full" as const;
+    const limit = maxParallelSubagents();
+    const queued = running >= limit;
+    if (queued && ((!input.queueIfBusy && !review) || running >= limit + MAX_QUEUED_HELPERS))
+      return "full" as const;
+    let previous: string | undefined;
+    let originId = runId;
+    if (input.resumeFrom || review) {
+      const source = await tx.run.findFirst({
+        where: {
+          spaceId: run.spaceId,
+          botId: bot.id,
+          userId: run.userId,
+          trigger: BACKGROUND_HELPER_TRIGGER,
+          status: { in: ["completed", "failed"] },
+          sourceMessage: { threadId: thread.id },
+          ...(review ? { id: run.delegatedFromRunId! } : { sourceMessageId: input.resumeFrom }),
+        },
+        select: { delegatedFromRunId: true, sourceMessage: { select: { id: true, blocks: true } } },
+      });
+      const prior =
+        source?.sourceMessage &&
+        storedMessageBlocks(source.sourceMessage).find((block) => block.kind === "subagent");
+      if (!prior?.result || prior.status === "running" || (review && prior.role !== "implementer"))
+        return "missing" as const;
+      // The verifier is a sibling of the worker. Preserve the two-hop origin check
+      // for the verifier and its result without widening authorization traversal.
+      if (review) {
+        if (!source?.delegatedFromRunId) return "missing" as const;
+        originId = source.delegatedFromRunId;
+      }
+      previous = JSON.stringify({ task: prior.task, status: prior.status, report: prior.result });
+    }
     // Only this turn's live worker may start one, but the card is not part of the turn: a turn
     // ending settles its own helper cards as stopped, while this helper keeps working.
     await assertRunCanWriteHistory(tx, runId, { lease: runLeaseFor(deps, runId) });
@@ -207,7 +345,7 @@ export async function startBackgroundHelper(
         botId: bot.id,
         threadId: helperThread.id,
         userId: run.userId,
-        prompt: helperPrompt(input),
+        prompt: helperPrompt({ ...input, role, previous }),
         status: "queued",
       },
     });
@@ -221,7 +359,7 @@ export async function startBackgroundHelper(
         status: "queued",
         trigger: BACKGROUND_HELPER_TRIGGER,
         sourceMessageId: message.id,
-        delegatedFromRunId: runId,
+        delegatedFromRunId: originId,
         clientNonce,
         ...(modelProvider && modelId ? { modelProvider, modelId, modelPinned: true } : {}),
       },
@@ -258,8 +396,10 @@ export async function startBackgroundHelper(
         payload: { messageId: input.id, role: "user", blocks: attachments },
       });
     }
-    return { cardId: message.id, eventSeq: event.seq, helperRunId: helperRun.id };
+    return { cardId: message.id, eventSeq: event.seq, helperRunId: helperRun.id, queued };
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
+  if (committed === "missing")
+    return { error: "No finished helper report available in this chat." };
   if (committed === "full") {
     return {
       error: backgroundHelperLimitNote(maxParallelSubagents()),
@@ -269,6 +409,7 @@ export async function startBackgroundHelper(
     await deps.events.notify(thread.id, committed.eventSeq);
     await wakeRun(deps.jobs, committed.helperRunId);
   }
+  if (committed.queued) return { ...started(committed.cardId), queued: true, note: HELPER_QUEUED };
   return started(committed.cardId);
 }
 
@@ -358,16 +499,28 @@ export async function returnHelperOutcome(
         });
       }
     }
-    const result =
-      outcome.status === "stopped"
+    const report =
+      outcome.status === "completed" ? helperReport(helper.role, outcome.text) : undefined;
+    const result = report
+      ? [
+          report.outcome,
+          report.summary,
+          report.evidence && `Evidence: ${report.evidence}`,
+          report.changes && `Changes: ${report.changes}`,
+          report.blockers && `Blockers: ${report.blockers}`,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : outcome.status === "stopped"
         ? STOPPED_HELPER_RESULT
-        : helperResultText(outcome.text.trim() || "done.", undefined, RESULT_LIMIT);
+        : helperResultText(outcome.text.trim() || EMPTY_HELPER_REPORT, undefined, RESULT_LIMIT);
     const settle = async (
       detail?: Pick<HelperBlock, "activity" | "filesMessageId">,
       wakeRunId?: string,
     ) => {
       const settled: HelperBlock = {
         ...helper,
+        ...(report ? { report } : {}),
         status: outcome.status === "completed" ? "completed" : "failed",
         ...detail,
         progress: undefined,
@@ -404,13 +557,17 @@ export async function returnHelperOutcome(
       }),
     ]);
     if (!member || !bot) return settle();
+    const review =
+      helper.role === "implementer" &&
+      outcome.status === "completed" &&
+      (!report || report.outcome === "completed");
     const task = await tx.task.create({
       data: {
         spaceId: run.spaceId,
         botId: run.botId,
         threadId: card.threadId,
         userId: run.userId,
-        prompt: resultPrompt(helper.name, outcome.status, result),
+        prompt: resultPrompt(helper.name, outcome.status, result, card.id, review),
         status: "queued",
       },
     });
@@ -424,7 +581,7 @@ export async function returnHelperOutcome(
         status: "queued",
         trigger: HELPER_RESULT_TRIGGER,
         delegatedFromRunId: run.id,
-        clientNonce: `helper-result:${run.id}`,
+        clientNonce: review ? REVIEW_PREFIX + run.id : `helper-result:${run.id}`,
       },
       select: { id: true },
     });

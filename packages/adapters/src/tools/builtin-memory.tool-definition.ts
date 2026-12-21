@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
   HISTORY_QUERIES_MAX_BYTES,
@@ -229,7 +230,7 @@ export const memoryTools: ConnectorTool[] = [
   {
     name: "save_memory",
     description:
-      "Store a durable fact in this bot's semantic memory, even one the user mentions in passing without asking.",
+      "Store a durable fact the user provided. Base preferences on explicit choices or corrections. Never infer consent from silence.",
     inputSchema: {
       type: "object",
       properties: {

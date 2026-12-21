@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
   ATTACHMENT_MAX_COUNT,
@@ -6,6 +7,7 @@ import {
   ComputerModeSchema,
   FEEDBACK_DESCRIPTION_MAX_LENGTH,
   FEEDBACK_KINDS,
+  HelperRole,
   MemoryScopeSchema,
   ReplyModeSchema,
   TEAM_CHAT_RULES_MAX_LENGTH,
@@ -114,7 +116,26 @@ export const fleetTools: ConnectorTool[] = [
           type: "string",
           description: "Short label shown in the thread, e.g. scout or reviewer.",
         },
-        task: { type: "string", description: "The work the helper should complete." },
+        task: {
+          type: "string",
+          description: "Objective, scope, ownership, acceptance criteria and evidence to return.",
+        },
+        role: {
+          type: "string",
+          enum: HelperRole.options,
+          description:
+            "Researcher, planner and verifier have limited read tools. Implementer can act under normal approvals. General is the default.",
+        },
+        resume_from: {
+          type: "string",
+          description:
+            "Completed or failed helper card id in this chat. Continue from its report in a fresh context. Check uncertain effects before retrying.",
+        },
+        queue_if_busy: {
+          type: "boolean",
+          description:
+            "Queue independent work when all helper slots are occupied. Do not send it again once accepted.",
+        },
         instructions: {
           type: "string",
           description: "Optional extra system instructions for the helper.",

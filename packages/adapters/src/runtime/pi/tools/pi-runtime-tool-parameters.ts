@@ -1,7 +1,9 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
   BOT_INSTRUCTIONS_MAX_LENGTH,
   ComputerModeSchema,
+  HelperRole,
   MemoryScopeSchema,
   ReplyModeSchema,
   ThinkingLevelSchema,
@@ -98,6 +100,9 @@ function builtinParameters(tool: ConnectorTool) {
     return Type.Object({
       name: Type.String(),
       task: Type.String(),
+      role: Type.Optional(stringEnum(HelperRole.options, {})),
+      resume_from: Type.Optional(Type.String()),
+      queue_if_busy: Type.Optional(Type.Boolean()),
       instructions: Type.Optional(Type.String()),
       model_provider: Type.Optional(Type.String()),
       model_id: Type.Optional(Type.String()),

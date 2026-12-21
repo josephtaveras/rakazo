@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import * as z from "zod";
 import { PAGE_TITLE_MAX_LENGTH } from "../artifacts/pages.js";
 import {
@@ -15,6 +16,18 @@ import { ToolQuestionSchema } from "../integrations/tool-question.js";
 import { PhoneCallEndReason, PhoneCallStatus } from "../phone-calls/phone-calls.js";
 import { MAX_CHART_DATA_ROWS } from "./chart-limits.js";
 import { PointSourceBlock } from "./point-sources.js";
+
+export const HelperReport = z.object({
+  outcome: z.enum(["completed", "requires_work", "blocked"]),
+  summary: z.string().trim().min(1),
+  evidence: z.string(),
+  changes: z.string(),
+  blockers: z.string(),
+});
+export type HelperReport = z.infer<typeof HelperReport>;
+
+export const HelperRole = z.enum(["general", "researcher", "planner", "implementer", "verifier"]);
+export type HelperRole = z.infer<typeof HelperRole>;
 
 export const MessageRole = z.enum(["user", "bot", "system"]);
 export const BotMessageIntent = z.enum(["request", "result", "question", "status", "fyi"]);
@@ -374,6 +387,8 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("subagent"),
+    role: HelperRole.optional(),
+    report: HelperReport.optional(),
     agentId: z.string(),
     name: z.string(),
     task: z.string(),

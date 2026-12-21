@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { BackgroundJobHandlers, JobPublisher, JobQueueOrder } from "@rakazo/adapter-kit";
@@ -523,6 +524,25 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     } finally {
       pending.resolve();
       await Promise.all(hosts.map((host) => host.stop()));
+    }
+  });
+
+  it("admits parallel helpers under one bot limit and recovers the free slot", async () => {
+    vi.stubEnv("RAKAZO_MAX_PARALLEL_SUBAGENTS", "2");
+    const deps = { prisma: system } as ExecutorDeps;
+    const runs = await Promise.all(
+      Array.from({ length: 3 }, () => createRun({ trigger: "helper" })),
+    );
+    try {
+      const claims = await Promise.all(runs.map((row) => claimRun(deps, row, row.id)));
+      expect(claims.filter(Boolean)).toHaveLength(2);
+      const queued = runs.find((_, i) => !claims[i])!;
+      const active = runs.find((_, i) => claims[i])!;
+      await system.run.update({ where: { id: active.id }, data: { status: "completed" } });
+      expect(await claimRun(deps, queued, queued.id)).toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+      await system.run.deleteMany({ where: { id: { in: runs.map((row) => row.id) } } });
     }
   });
 
