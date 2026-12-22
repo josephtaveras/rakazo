@@ -523,6 +523,7 @@ export function userTurnInstructions(parts: {
   /** Whether this turn may start a background helper (only in the bot's own app chat). */
   backgroundHelpersAllowed?: boolean;
   reviewOnly?: boolean;
+  recoveryOnly?: boolean;
   memoryRecallOffered?: boolean;
   userComputer?: UserComputerState;
 }): (string | undefined)[] {
@@ -564,11 +565,13 @@ export function userTurnInstructions(parts: {
     offeredBuiltinClause(
       parts.disabledBuiltinTools,
       "run_subagent",
-      parts.reviewOnly
-        ? "Only one read-only verifier may be delegated here. Give it the original acceptance criteria and evidence to inspect. Report unresolved gaps."
-        : parts.backgroundHelpersAllowed
-          ? "Handle simple work directly. Batch independent reads. For substantial independent work, use run_subagent in parallel when useful or explicitly requested. Assign distinct scopes, evidence and acceptance checks. Choose researcher for evidence, planner for dependencies and implementer for changes needing independent review. Use queue_if_busy for overflow. Keep dependent actions and shared-screen edits in order. Continue independent work without duplicating assignments. Helpers return asynchronously under existing approvals. End your turn when only waiting. Honor changes and cancellations. Verify evidence, reconcile conflicts and report gaps before one final answer."
-          : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
+      parts.recoveryOnly
+        ? "Only one read-only researcher can resume the missing check. Use role researcher, omit model overrides and finish quietly while it works."
+        : parts.reviewOnly
+          ? "Only one read-only verifier may be delegated here. Give it the original acceptance criteria and evidence to inspect. Report unresolved gaps."
+          : parts.backgroundHelpersAllowed
+            ? "Handle simple work directly. Batch independent reads. For substantial independent work, use run_subagent in parallel when useful or explicitly requested. Assign distinct scopes, evidence and acceptance checks. Choose researcher for evidence, planner for dependencies and implementer for changes needing independent review. Use queue_if_busy for overflow. Keep dependent actions and shared-screen edits in order. Continue independent work without duplicating assignments. Helpers return asynchronously under existing approvals. Acknowledge delegation once. Wait quietly for the combined result before publishing any report. Interrupt only for decisions or material blockers. Honor changes and cancellations. Verify evidence, reconcile conflicts and report gaps before one final answer."
+            : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
     ),
     parts.botDirectory,
     offeredBuiltinClause(

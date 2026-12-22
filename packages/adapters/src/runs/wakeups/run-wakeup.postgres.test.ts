@@ -236,8 +236,11 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     try {
       await host.start({
         "run.continue": async ({ runId }) => {
-          entered.push(runId);
-          await system.run.update({ where: { id: runId }, data: { status: "completed" } });
+          const done = await system.run.updateMany({
+            where: { id: runId, spaceId: identity.spaceId },
+            data: { status: "completed" },
+          });
+          if (done.count) entered.push(runId);
         },
       } as BackgroundJobHandlers);
       await wait(() => expect(entered).toEqual(expect.arrayContaining([owner.id, blocked.id])));
@@ -283,8 +286,11 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     try {
       await host.start({
         "run.continue": async ({ runId }) => {
-          entered.push(runId);
-          await system.run.update({ where: { id: runId }, data: { status: "completed" } });
+          const done = await system.run.updateMany({
+            where: { id: runId, spaceId: identity.spaceId },
+            data: { status: "completed" },
+          });
+          if (done.count) entered.push(runId);
         },
       } as BackgroundJobHandlers);
       await wait(() => expect(entered).toEqual(expect.arrayContaining([reply.id, peer.id])));
@@ -359,8 +365,11 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     try {
       await host.start({
         "run.continue": async ({ runId }) => {
-          entered.push(runId);
-          await system.run.update({ where: { id: runId }, data: { status: "completed" } });
+          const done = await system.run.updateMany({
+            where: { id: runId, spaceId: identity.spaceId },
+            data: { status: "completed" },
+          });
+          if (done.count) entered.push(runId);
         },
       } as BackgroundJobHandlers);
       await wait(() => expect(entered).toContain(sentinel.id));
@@ -446,8 +455,11 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     try {
       await host.start({
         "run.continue": async ({ runId }) => {
-          entered.push(runId);
-          await system.run.update({ where: { id: runId }, data: { status: "completed" } });
+          const done = await system.run.updateMany({
+            where: { id: runId, spaceId: identity.spaceId },
+            data: { status: "completed" },
+          });
+          if (done.count) entered.push(runId);
         },
       } as BackgroundJobHandlers);
       await wait(() => expect(entered).toEqual(expect.arrayContaining([reply.id, endedReply.id])));
@@ -622,7 +634,9 @@ describePostgres("direct run dispatch (PostgreSQL)", () => {
     const claimDeps = { prisma: system } as unknown as ExecutorDeps;
     const handlers = {
       "run.continue": async ({ runId }) => {
-        const row = await system.run.findUnique({ where: { id: runId } });
+        const row = await system.run.findUnique({
+          where: { id: runId, spaceId: identity.spaceId },
+        });
         if (!row) return;
         const claimed = await claimRun(claimDeps, row, "wakeup-test-worker");
         if (!claimed) {

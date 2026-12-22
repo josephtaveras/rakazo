@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import type { SemanticMemoryResult } from "@rakazo/adapter-kit";
 import { isModelImageBlock } from "@rakazo/contracts";
 import {
@@ -32,6 +33,7 @@ import {
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
 import { mapTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
+import { isRecoveryTurn, isReviewTurn } from "../../tasks/background-helpers.js";
 import { loadAgentTicketContext } from "../../tasks/ticket-context.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
 import { isUserProgressClientNonce } from "../lifecycle/user-progress.js";
@@ -391,6 +393,8 @@ export async function loadTurnContext(
     peerMessage?.repliesToRequest,
   );
   const allowSilentEmptyRun =
+    isReviewTurn(run) ||
+    isRecoveryTurn(run) ||
     allowSilentPeerMessage ||
     messagingChannelRun ||
     runAllowsSilentEmpty(run.trigger) ||

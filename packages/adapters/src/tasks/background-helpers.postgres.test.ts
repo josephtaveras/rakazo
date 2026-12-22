@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import {
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
 import { storeMcpAppHtml } from "../storage/thread-artifacts.js";
-import { returnHelperOutcome } from "./background-helpers.js";
+import { helperBatchReady, returnHelperOutcome } from "./background-helpers.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
@@ -26,7 +27,13 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   const db = createDb(databaseUrl!);
   const system = asSystem(db.prisma);
   const artifacts = createArtifactStore(dataDir, db.prisma, {});
+  const bots = new Set<string>();
   afterAll(async () => {
+    // This fixture has no worker. Do not leave synthetic pending jobs for other tests.
+    await system.run.updateMany({
+      where: { botId: { in: [...bots] }, trigger: "helper_result", status: "queued" },
+      data: { status: "cancelled", completedAt: new Date() },
+    });
     await db.pool.end();
     rmSync(dataDir, { recursive: true, force: true });
   });
@@ -42,6 +49,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
 
   /** A helper the bot started from `parentThreadId`, its card there and its own thread. */
   async function helper(me: Identity, parentThreadId: string) {
+    bots.add(me.botId);
     return runAsSystem("helper widgets fixture", async () => {
       const card = await createThreadMessage(db.prisma, {
         threadId: parentThreadId,
@@ -160,6 +168,41 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
     items: [{ title: "Kettle", images: ["https://images.example.test/kettle.png"] }],
   };
   const chart: MessageBlock = { kind: "chart", name: "Results", spec: {}, data: [] };
+
+  it("gathers concurrent sibling results into one synthesis without mixing user turns", async () => {
+    const me = await provision("one-synthesis");
+    const group = randomUUID();
+    const helpers = await Promise.all(
+      Array.from({ length: 9 }, async (_, i) => {
+        const h = await helper(me, me.threadId);
+        h.run = await system.run.update({
+          where: { id: h.run.id },
+          data: { delegatedFromRunId: i === 8 ? randomUUID() : group },
+        });
+        return h;
+      }),
+    );
+    await finish(helpers[0]!);
+    const first = await system.run.findFirstOrThrow({
+      where: { botId: me.botId, trigger: "helper_result" },
+    });
+    const ready = () =>
+      runAsSystem("helper widgets fixture", () =>
+        db.prisma.$transaction((tx) => helperBatchReady(tx, first.id, me.threadId)),
+      );
+    expect(await ready()).toBe(false);
+    await Promise.all(helpers.slice(1).map((h) => finish(h)));
+    expect(await ready()).toBe(true);
+    const wakes = await system.run.findMany({
+      where: { botId: me.botId, trigger: "helper_result" },
+      include: { task: true },
+    });
+    expect(wakes).toHaveLength(2);
+    const combined = wakes.find((w) => w.task.prompt.includes(helpers[0]!.run.sourceMessageId!));
+    for (const h of helpers.slice(0, 8))
+      expect(combined?.task.prompt).toContain(h.run.sourceMessageId!);
+    expect(combined?.task.prompt).not.toContain(helpers[8]!.run.sourceMessageId!);
+  });
 
   it("hands a reply arriving after the last helper turn to that helper's result", async () => {
     const me = await provision("late-reply");

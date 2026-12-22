@@ -11,10 +11,19 @@ The `researcher`, `planner` and `verifier` roles use a restricted set of inspect
 An `implementer` can make changes under existing approvals.
 Roles do not select a provider or bypass model sharing consent.
 
-Specialists return a JSON object with `outcome`, `summary`, `evidence`, `changes` and `blockers`.
-The outcome is `completed`, `requires_work` or `blocked`.
+Specialists return `outcome`, `summary`, `evidence`, `changes`, `caveats` and `blockers`.
+Use `completed_with_caveats` for nonessential uncertainty, `completed` for a clean result, `requires_work` for a fixable failure and `blocked` for missing access.
+Helpers dispatched by the same turn share a pending result turn.
+The executor waits for dispatch and card settlement before leasing it, including after a restart.
+The model still controls the content of its answer and can create multiple artifacts during one turn.
+A researcher may set `retryable` to true for a specific missing fact with another viable source.
+One recovery pass per batch has a 20-call wrap-up threshold compared with 60 normally.
+A newer user message, pinned helper model or disabled delegation prevents automatic recovery.
 After a successful implementation the parent is prompted to request one independent verifier.
 Repeated requests reuse that verifier.
+A fixable verdict lets the parent correct the artifact under existing permissions and request one recheck.
+For XLSX files, `read_file` returns stored cell contents, formulas and cached values in line ranges.
+The reader does not run formulas, macros or links, interpret number formats or establish whether the cache is current.
 If an artifact is inaccessible, report the gap.
 A missing verdict or a success verdict without evidence counts as blocked.
 The model still decides whether to request review and whether the evidence is convincing.
@@ -43,6 +52,14 @@ The archive contains plaintext and requires private storage.
 Import buffers the batch, checks access to target bots and commits all files together.
 Matching documents receive new revisions.
 Bot IDs must exist in the destination space.
+
+## Measurement
+
+Run `scripts/helper-performance.sql` on a private local database as a read-only operator to compare the latest 25 user turns.
+It groups helper and result work with its initiating turn.
+A blank cost or token total indicates incomplete attribution.
+Recorded USD estimates for subscriptions do not represent invoices.
+Run the `memory-prospect-format` evaluation with a configured model to check whether a saved table preference survives a cleared conversation.
 
 ## Checking changes against upstream
 

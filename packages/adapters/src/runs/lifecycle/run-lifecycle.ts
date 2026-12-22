@@ -10,6 +10,7 @@ import {
   assertTransition,
   BACKGROUND_HELPER_TRIGGER,
   displayName,
+  HELPER_RESULT_TRIGGER,
   isConversationalRun,
   isTerminal,
   nextFence,
@@ -44,7 +45,7 @@ import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
 import { maxParallelSubagents } from "../../runtime/pi/tools/pi-runtime-subagent.js";
 import { VaultKeyUnavailableError } from "../../secrets/bot-secrets.js";
-import { returnHelperOutcome } from "../../tasks/background-helpers.js";
+import { helperBatchReady, returnHelperOutcome } from "../../tasks/background-helpers.js";
 import {
   computerNeedsRecovery,
   computerRunError,
@@ -556,9 +557,12 @@ export async function claimRun(
         if (!(await spaceTakesWork(tx, run.spaceId))) return { count: 0 };
         // A human follow-up is created under the thread lock. Take it before checking the queue
         // so the run sees the committed follow-up, or its own claim is seen by follow-up creation.
-        if (waitsForChat) {
+        const startingResult = run.trigger === HELPER_RESULT_TRIGGER && !run.startedAt;
+        if (waitsForChat || startingResult) {
           await tx.$queryRaw`SELECT id FROM threads WHERE id = ${run.threadId} FOR NO KEY UPDATE`;
         }
+        if (startingResult && !(await helperBatchReady(tx, run.id, run.threadId)))
+          return { count: 0 };
         // A helper can outlive its parent or resume after a human reply. Recheck capacity
         // under the same per-bot lock as admission, even when two workers wake together.
         if (run.trigger === BACKGROUND_HELPER_TRIGGER) {

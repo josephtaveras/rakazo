@@ -40,6 +40,7 @@ import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
 import { helperResultText, maxParallelSubagents } from "../runtime/pi/tools/pi-runtime-subagent.js";
 import {
   backgroundHelperLimitNote,
+  combinedResultPrompt,
   EMPTY_HELPER_REPORT,
   HELPER_MODEL_DECLINED,
   HELPER_QUEUED,
@@ -73,18 +74,29 @@ export function helperReport(role: HelperRole | undefined, text: string): Helper
     };
   }
   const { outcome, summary, evidence, changes, blockers } = parsed.data;
-  const missingProof = role === "verifier" && outcome === "completed" && !evidence.trim();
+  const success = outcome === "completed" || outcome === "completed_with_caveats";
+  const missingProof = role === "verifier" && success && !evidence.trim();
+  const caveats = parsed.data.caveats?.trim();
   return {
     outcome: missingProof
       ? "blocked"
-      : outcome === "completed" && blockers.trim()
+      : success && blockers.trim()
         ? "requires_work"
-        : outcome,
+        : success && caveats
+          ? "completed_with_caveats"
+          : outcome,
+    ...(caveats ? { caveats: helperResultText(caveats, undefined, 1000) } : {}),
+    ...(role === "researcher" &&
+    outcome === "requires_work" &&
+    blockers.trim() &&
+    parsed.data.retryable
+      ? { retryable: true }
+      : {}),
     summary: helperResultText(summary, undefined, 2000),
     evidence: helperResultText(evidence, undefined, 5000),
     changes: helperResultText(changes, undefined, 2000),
     blockers: helperResultText(
-      blockers || (missingProof ? "Missing verification evidence." : ""),
+      blockers.trim() || (missingProof ? "Missing verification evidence." : ""),
       undefined,
       2500,
     ),
@@ -113,6 +125,17 @@ export function isReviewTurn(run: { trigger: string; clientNonce?: string | null
 }
 
 const READ_PREFIX = "background-helper-read:";
+const RECOVERY_PREFIX = "helper-result:recover:";
+export function isRecoveryTurn(run: { trigger: string; clientNonce?: string | null }) {
+  return (
+    run.trigger === HELPER_RESULT_TRIGGER && Boolean(run.clientNonce?.startsWith(RECOVERY_PREFIX))
+  );
+}
+export function helperRunLimits(nonce: string | null) {
+  return nonce?.startsWith(`${READ_PREFIX}recover:`)
+    ? { ...HELPER_RUN_LIMITS, wrapUpAfterToolCalls: 20 }
+    : HELPER_RUN_LIMITS;
+}
 const READ_TOOLS = new Set([
   "list_files",
   "read_file",
@@ -139,6 +162,7 @@ export function backgroundHelpersAllowed(turn: {
 }): boolean {
   return (
     isReviewTurn(turn) ||
+    isRecoveryTurn(turn) ||
     (turn.trigger !== HELPER_RESULT_TRIGGER && isConversationalRun(turn.trigger))
   );
 }
@@ -219,7 +243,15 @@ export async function startBackgroundHelper(
   if (!parsedRole.success) return { error: "Unknown helper role" };
   const role = parsedRole.data;
   const review = isReviewTurn(run);
-  if (review && (role !== "verifier" || !run.delegatedFromRunId))
+  const recovery = isRecoveryTurn(run);
+  const followup = review || recovery;
+  if (
+    followup &&
+    (role !== (review ? "verifier" : "researcher") ||
+      !run.delegatedFromRunId ||
+      input.modelProvider ||
+      input.modelId)
+  )
     return { error: SUBAGENT_DELEGATION_UNAVAILABLE };
   const readOnly = role !== "general" && role !== "implementer";
   if (Boolean(input.modelProvider) !== Boolean(input.modelId)) {
@@ -235,7 +267,9 @@ export async function startBackgroundHelper(
     modelId = resolved.model;
   }
   const prefix = readOnly ? READ_PREFIX : "background-helper:";
-  const clientNonce = prefix + (review ? `review:${run.delegatedFromRunId}` : input.effectKey);
+  const clientNonce =
+    prefix +
+    (followup ? `${review ? "review" : "recover"}:${run.delegatedFromRunId}` : input.effectKey);
   const started = (id: string | null) => ({
     ok: true as const,
     ...(id ? { id } : {}),
@@ -264,7 +298,7 @@ export async function startBackgroundHelper(
         spaceId: run.spaceId,
         botId: bot.id,
         trigger: BACKGROUND_HELPER_TRIGGER,
-        clientNonce: review
+        clientNonce: followup
           ? clientNonce
           : { in: [`background-helper:${input.effectKey}`, READ_PREFIX + input.effectKey] },
       },
@@ -280,11 +314,11 @@ export async function startBackgroundHelper(
     });
     const limit = maxParallelSubagents();
     const queued = running >= limit;
-    if (queued && ((!input.queueIfBusy && !review) || running >= limit + MAX_QUEUED_HELPERS))
+    if (queued && ((!input.queueIfBusy && !followup) || running >= limit + MAX_QUEUED_HELPERS))
       return "full" as const;
     let previous: string | undefined;
     let originId = runId;
-    if (input.resumeFrom || review) {
+    if (input.resumeFrom || followup) {
       const source = await tx.run.findFirst({
         where: {
           spaceId: run.spaceId,
@@ -293,20 +327,52 @@ export async function startBackgroundHelper(
           trigger: BACKGROUND_HELPER_TRIGGER,
           status: { in: ["completed", "failed"] },
           sourceMessage: { threadId: thread.id },
-          ...(review ? { id: run.delegatedFromRunId! } : { sourceMessageId: input.resumeFrom }),
+          ...(followup ? { id: run.delegatedFromRunId! } : { sourceMessageId: input.resumeFrom }),
         },
-        select: { delegatedFromRunId: true, sourceMessage: { select: { id: true, blocks: true } } },
+        select: {
+          modelPinned: true,
+          delegatedFromRunId: true,
+          sourceMessage: { select: { id: true, blocks: true } },
+        },
       });
       const prior =
         source?.sourceMessage &&
         storedMessageBlocks(source.sourceMessage).find((block) => block.kind === "subagent");
-      if (!prior?.result || prior.status === "running" || (review && prior.role !== "implementer"))
+      if (
+        !prior?.result ||
+        prior.status === "running" ||
+        (review && !["implementer", "verifier"].includes(prior.role ?? "")) ||
+        (recovery && (prior.role !== "researcher" || !prior.report?.retryable))
+      )
         return "missing" as const;
       // The verifier is a sibling of the worker. Preserve the two-hop origin check
       // for the verifier and its result without widening authorization traversal.
-      if (review) {
+      if (followup) {
         if (!source?.delegatedFromRunId) return "missing" as const;
         originId = source.delegatedFromRunId;
+        if (recovery) {
+          // Never forward a pinned helper's work to a different provider by default.
+          if (source.modelPinned) return "missing" as const;
+          const origin = await tx.run.findFirst({
+            where: {
+              id: originId,
+              threadId: thread.id,
+              botId: bot.id,
+              userId: run.userId,
+              trigger: "user",
+              status: "completed",
+            },
+            select: { sourceMessage: { select: { seq: true } } },
+          });
+          if (
+            !origin?.sourceMessage ||
+            (await tx.message.findFirst({
+              where: { threadId: thread.id, role: "user", seq: { gt: origin.sourceMessage.seq } },
+              select: { id: true },
+            }))
+          )
+            return "missing" as const;
+        }
       }
       previous = JSON.stringify({ task: prior.task, status: prior.status, report: prior.result });
     }
@@ -413,6 +479,180 @@ export async function startBackgroundHelper(
   return started(committed.cardId);
 }
 
+type OutcomeRun = {
+  id: string;
+  botId: string;
+  spaceId: string;
+  userId: string;
+  sourceMessageId?: string | null;
+};
+
+/** Thread lock serializes settlement with new assignments and the first result lease.
+ * Keep a single pending turn so attachments and late steering always have a durable owner. */
+async function resultBatch(
+  tx: Prisma.TransactionClient,
+  run: OutcomeRun,
+  threadId: string,
+  current: HelperBlock,
+) {
+  const { spaceId, botId, userId } = run;
+  const scope = { spaceId, botId, userId };
+  const owner = await tx.run.findUnique({
+    where: { id: run.id },
+    select: { delegatedFromRunId: true, clientNonce: true },
+  });
+  const origin = owner?.delegatedFromRunId;
+  const siblings = origin
+    ? await tx.run.findMany({
+        where: {
+          ...scope,
+          trigger: BACKGROUND_HELPER_TRIGGER,
+          delegatedFromRunId: origin,
+          sourceMessage: { threadId },
+          id: { not: run.id },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          clientNonce: true,
+          botOutcomeReturnedAt: true,
+          sourceMessage: { select: { id: true, blocks: true } },
+        },
+      })
+    : [];
+  const pending = siblings.length
+    ? await tx.run.findFirst({
+        where: {
+          ...scope,
+          threadId,
+          trigger: HELPER_RESULT_TRIGGER,
+          status: "queued",
+          startedAt: null,
+          leaseFence: 0,
+          delegatedFromRunId: { in: siblings.map((s) => s.id) },
+        },
+        select: { id: true, taskId: true },
+      })
+    : null;
+  const entries = [
+    { id: run.id, cardId: run.sourceMessageId!, block: current, nonce: owner?.clientNonce },
+    ...siblings.flatMap((s) => {
+      const card = s.sourceMessage;
+      const block = card && storedMessageBlocks(card).find((b) => b.kind === "subagent");
+      return card && block?.result
+        ? [{ id: s.id, cardId: card.id, block, nonce: s.clientNonce }]
+        : [];
+    }),
+  ];
+  const ready = siblings.every((s) => s.botOutcomeReturnedAt !== null);
+  const reviews = entries.filter((e) => e.nonce?.startsWith(`${READ_PREFIX}review:`));
+  const recovered = entries.some((e) => e.nonce?.startsWith(`${READ_PREFIX}recover:`));
+  const needsFix = (e: (typeof entries)[number]) =>
+    e.block.role === "verifier" && e.block.report?.outcome === "requires_work";
+  // An implementation can have an initial review plus one check of a correction.
+  // A verifier requested directly by the user already counts as the first review.
+  const direct = entries.find(
+    (e) => e.block.role === "verifier" && !e.nonce?.startsWith(`${READ_PREFIX}review:`),
+  );
+  const reviewer = reviews[0] ?? direct;
+  const review = reviewer
+    ? reviews.length + Number(Boolean(direct)) < 2 && needsFix(reviewer)
+      ? reviewer
+      : undefined
+    : entries.find(
+        (e) =>
+          e.block.status === "completed" &&
+          e.block.role === "implementer" &&
+          e.block.report?.outcome !== "blocked",
+      );
+  const recover = !reviewer && !recovered && entries.find((e) => e.block.report?.retryable);
+  const target = review || recover || entries[0]!;
+  const action = review ? "review" : recover ? "recover" : undefined;
+  const budget = Math.min(RESULT_LIMIT, Math.floor(48000 / entries.length));
+  const prompt =
+    entries.length === 1 &&
+    !recover &&
+    current.role !== "verifier" &&
+    current.report?.outcome !== "requires_work"
+      ? resultPrompt(
+          current.name,
+          current.status === "completed" ? "completed" : "failed",
+          current.result!,
+          run.sourceMessageId!,
+          Boolean(review),
+        )
+      : combinedResultPrompt(
+          [target, ...entries.filter((e) => e !== target)].map((e) => ({
+            id: e.cardId,
+            name: e.block.name,
+            status: e.block.status,
+            task: e.block.task.slice(0, 500),
+            result: helperResultText(e.block.result!, undefined, budget),
+          })),
+          action,
+        );
+  const data = {
+    // The next card settlement releases this wait immediately. Keep incomplete
+    // batches out of normal dispatch and queue-delay metrics between settlements.
+    wakeAt: ready ? null : new Date(Date.now() + 5 * 60_000),
+    delegatedFromRunId: target.id,
+    clientNonce:
+      (review ? REVIEW_PREFIX : recover ? RECOVERY_PREFIX : "helper-result:") + target.id,
+  };
+  if (pending) {
+    await tx.task.update({ where: { id: pending.taskId }, data: { prompt } });
+    await tx.run.update({ where: { id: pending.id }, data });
+    return { wake: pending, ready };
+  }
+  const task = await tx.task.create({ data: { ...scope, threadId, prompt, status: "queued" } });
+  const wake = await tx.run.create({
+    data: {
+      ...scope,
+      threadId,
+      taskId: task.id,
+      status: "queued",
+      trigger: HELPER_RESULT_TRIGGER,
+      ...data,
+    },
+    select: { id: true },
+  });
+  return { wake, ready };
+}
+
+/** Reconciliation can wake a pending batch early. Never lease it before the
+ * dispatching turn has finished and all its cards have been settled. */
+export async function helperBatchReady(tx: Prisma.TransactionClient, id: string, threadId: string) {
+  const wake = await tx.run.findUnique({
+    where: { id },
+    select: { delegatedFromRunId: true, spaceId: true, botId: true, userId: true },
+  });
+  if (!wake?.delegatedFromRunId) return true;
+  const { spaceId, botId, userId } = wake;
+  const child = await tx.run.findUnique({
+    where: { id: wake.delegatedFromRunId },
+    select: { delegatedFromRunId: true },
+  });
+  const origin = child?.delegatedFromRunId;
+  if (!origin) return true;
+  return !(await tx.run.findFirst({
+    where: {
+      spaceId,
+      botId,
+      userId,
+      OR: [
+        { id: origin, status: { in: [...QUEUE_HOLDING_RUN_STATUSES] } },
+        {
+          trigger: BACKGROUND_HELPER_TRIGGER,
+          delegatedFromRunId: origin,
+          sourceMessage: { threadId },
+          botOutcomeReturnedAt: null,
+        },
+      ],
+    },
+    select: { id: true },
+  }));
+}
+
 /**
  * Settle a finished helper's card and bring its result back to the chat that started it as a
  * new turn. Each helper returns once; a helper the user stopped only settles its card.
@@ -507,6 +747,7 @@ export async function returnHelperOutcome(
           report.summary,
           report.evidence && `Evidence: ${report.evidence}`,
           report.changes && `Changes: ${report.changes}`,
+          report.caveats && `Caveats: ${report.caveats}`,
           report.blockers && `Blockers: ${report.blockers}`,
         ]
           .filter(Boolean)
@@ -539,11 +780,38 @@ export async function returnHelperOutcome(
       });
       return { threadId: card.threadId, eventSeq: event.seq, wakeRunId };
     };
-    if (
-      outcome.status === "stopped" ||
-      (card.thread?.group && (card.thread.group.archivedAt || !card.thread.group.members.length))
-    )
+    if (card.thread?.group && (card.thread.group.archivedAt || !card.thread.group.members.length))
       return settle();
+    if (outcome.status === "stopped") {
+      const stopped = await settle();
+      if (!stopped) return null;
+      const child = await tx.run.findUnique({
+        where: { id: run.id },
+        select: { delegatedFromRunId: true },
+      });
+      if (!child?.delegatedFromRunId) return stopped;
+      const peers = await tx.run.findMany({
+        where: {
+          botId: run.botId,
+          trigger: BACKGROUND_HELPER_TRIGGER,
+          delegatedFromRunId: child.delegatedFromRunId,
+        },
+        select: { id: true, botOutcomeReturnedAt: true },
+      });
+      const waiting = await tx.run.findFirst({
+        where: {
+          threadId: card.threadId,
+          trigger: HELPER_RESULT_TRIGGER,
+          status: "queued",
+          startedAt: null,
+          delegatedFromRunId: { in: peers.map((p) => p.id) },
+        },
+        select: { id: true },
+      });
+      if (!waiting || peers.some((p) => p.id !== run.id && !p.botOutcomeReturnedAt)) return stopped;
+      await tx.run.update({ where: { id: waiting.id }, data: { wakeAt: null } });
+      return { ...stopped, wakeRunId: waiting.id };
+    }
     // Like the cloud-agent wake: only for a person still in the space and a bot still active
     // there. In a shared space that bot may be another member's; the turn runs as this person.
     const [member, bot] = await Promise.all([
@@ -557,34 +825,13 @@ export async function returnHelperOutcome(
       }),
     ]);
     if (!member || !bot) return settle();
-    const review =
-      helper.role === "implementer" &&
-      outcome.status === "completed" &&
-      (!report || report.outcome === "completed");
-    const task = await tx.task.create({
-      data: {
-        spaceId: run.spaceId,
-        botId: run.botId,
-        threadId: card.threadId,
-        userId: run.userId,
-        prompt: resultPrompt(helper.name, outcome.status, result, card.id, review),
-        status: "queued",
-      },
+    const batch = await resultBatch(tx, run, card.threadId, {
+      ...helper,
+      report,
+      result,
+      status: outcome.status === "completed" ? "completed" : "failed",
     });
-    const wake = await tx.run.create({
-      data: {
-        spaceId: run.spaceId,
-        botId: run.botId,
-        threadId: card.threadId,
-        taskId: task.id,
-        userId: run.userId,
-        status: "queued",
-        trigger: HELPER_RESULT_TRIGGER,
-        delegatedFromRunId: run.id,
-        clientNonce: review ? REVIEW_PREFIX + run.id : `helper-result:${run.id}`,
-      },
-      select: { id: true },
-    });
+    const { wake, ready } = batch;
     // The last model turn may already have started when the user replied.
     // Let this helper's result turn take any reply the helper missed.
     await tx.steeringMessage.updateMany({
@@ -637,7 +884,7 @@ export async function returnHelperOutcome(
     }
     return settle(
       { ...(activity.length ? { activity } : {}), ...(filesMessageId ? { filesMessageId } : {}) },
-      wake.id,
+      ready ? wake.id : undefined,
     );
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
   if (!committed) return;

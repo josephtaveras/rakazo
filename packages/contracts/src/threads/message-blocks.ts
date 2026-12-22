@@ -18,11 +18,13 @@ import { MAX_CHART_DATA_ROWS } from "./chart-limits.js";
 import { PointSourceBlock } from "./point-sources.js";
 
 export const HelperReport = z.object({
-  outcome: z.enum(["completed", "requires_work", "blocked"]),
+  outcome: z.enum(["completed", "completed_with_caveats", "requires_work", "blocked"]),
   summary: z.string().trim().min(1),
   evidence: z.string(),
   changes: z.string(),
   blockers: z.string(),
+  caveats: z.string().optional(),
+  retryable: z.boolean().optional(),
 });
 export type HelperReport = z.infer<typeof HelperReport>;
 

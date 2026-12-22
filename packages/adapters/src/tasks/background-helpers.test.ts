@@ -443,6 +443,36 @@ describe("starting a background helper", () => {
 });
 
 describe("specialist reports", () => {
+  it("limits research retries to explicit repairable gaps and keeps access failures blocked", () => {
+    const report = {
+      summary: "venues",
+      evidence: "one listing",
+      changes: "",
+      blockers: "location missing",
+      retryable: true,
+    };
+    const gap = JSON.stringify({ ...report, outcome: "requires_work" });
+    expect(helperReport("researcher", gap)?.retryable).toBe(true);
+    expect(helperReport("verifier", gap)?.retryable).toBeUndefined();
+    expect(
+      helperReport("researcher", JSON.stringify({ ...report, outcome: "blocked" }))?.retryable,
+    ).toBeUndefined();
+  });
+  it("retains nonblocking caveats without asking for a retry", () => {
+    expect(
+      helperReport(
+        "researcher",
+        JSON.stringify({
+          outcome: "completed",
+          summary: "Prices",
+          evidence: "Price card",
+          changes: "",
+          blockers: "",
+          caveats: "Taxes excluded",
+        }),
+      ),
+    ).toMatchObject({ outcome: "completed_with_caveats", caveats: "Taxes excluded" });
+  });
   it("keeps blockers even after oversized evidence and rejects unsupported passes", () => {
     const report = {
       summary: "review",
@@ -492,7 +522,11 @@ describe("passing a helper's result back in a shared space", () => {
     const createRun = vi.fn(async (_args: unknown) => ({ id: "wake" }));
     const tx = {
       $queryRaw: vi.fn(async () => []),
-      run: { updateMany: vi.fn(async () => ({ count: 1 })), create: createRun },
+      run: {
+        findUnique: vi.fn(async () => null),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        create: createRun,
+      },
       message: {
         findMany: vi.fn(async () =>
           overrides.attachments ? [{ id: "helper-file", blocks: overrides.attachments }] : [],

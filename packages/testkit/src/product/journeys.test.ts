@@ -2648,6 +2648,67 @@ describeJourneys("required product journeys", () => {
     }
   });
 
+  it("holds synthesis during reconciliation until the last sibling settles", async () => {
+    const { cookie, bot } = await newChief("Coordinated results");
+    const slow = await startHelper(cookie, bot.id, "keep working on the venue list");
+    if (!("id" in slow) || !slow.id) throw new Error("No helper card");
+    await waitForHelper(bot.id, "running");
+    await startHelper(cookie, bot.id, "summarize venues");
+    await waitForDatabase(async () =>
+      Boolean(await prisma.run.findFirst({ where: { botId: bot.id, trigger: "helper_result" } })),
+    );
+    await reconcile();
+    const pending = await prisma.run.findFirstOrThrow({
+      where: { botId: bot.id, trigger: "helper_result" },
+    });
+    expect(pending).toMatchObject({ status: "queued", startedAt: null, leaseFence: 0 });
+    await rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: slow.id });
+    await waitForDatabase(async () =>
+      Boolean(await prisma.run.findFirst({ where: { id: pending.id, status: "completed" } })),
+    );
+    expect(await prisma.run.count({ where: { botId: bot.id, trigger: "helper_result" } })).toBe(1);
+  });
+
+  it("recovers a narrow research gap once without a new user turn", async () => {
+    const { cookie, bot } = await newChief("Research recovery");
+    await startHelper(cookie, bot.id, "keep working on the venue list", undefined, {
+      role: "researcher",
+    });
+    const helper = await waitForHelper(bot.id, "running");
+    const run = await prisma.run.update({
+      where: { id: helper.id },
+      data: { status: "completed", completedAt: new Date() },
+    });
+    await runAsSystem("background job run.continue", () =>
+      returnHelperOutcome({ prisma: appPrisma, events: createThreadEvents(appPrisma), jobs }, run, {
+        status: "completed",
+        text: JSON.stringify({
+          outcome: "requires_work",
+          summary: "Venue list",
+          evidence: "First listing",
+          blockers: "Need capacity from official directory",
+          changes: "",
+          retryable: true,
+        }),
+      }),
+    );
+    await waitForDatabase(
+      async () =>
+        (await prisma.run.count({
+          where: { botId: bot.id, trigger: "helper_result", status: "completed" },
+        })) === 2,
+    );
+    const helpers = await prisma.run.findMany({
+      where: { botId: bot.id, trigger: "helper" },
+      include: { task: true },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(helpers).toHaveLength(2);
+    expect(helpers[1]?.clientNonce).toMatch(/^background-helper-read:recover:/);
+    expect(helpers[1]?.task.prompt).toContain("Need capacity from official directory");
+    expect(helpers[1]?.delegatedFromRunId).toBe(run.delegatedFromRunId);
+  });
+
   it("allows one verifier after implementation and preserves the originating user turn", async () => {
     const { cookie, bot, chat } = await newChief("Review chain");
     await startHelper(cookie, bot.id, "check the venue list", undefined, { role: "implementer" });

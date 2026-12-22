@@ -1,6 +1,8 @@
+// Modified in this fork for delegated work and verification.
 import {
   APP_CONNECTION_FOLLOW_UP_NONCE_PREFIX,
   CHAT_WAITING_RUN_TRIGGERS,
+  HELPER_RESULT_TRIGGER,
   isAppConnectionFollowUp,
   PERSON_RUN_TRIGGERS,
   QUEUE_HOLDING_RUN_STATUSES,
@@ -179,6 +181,7 @@ export async function startRunsWaitingOnChat(
           OR: [{ routineId: null }, { routine: { is: { inChat: true } } }],
           wakeAt: { gt: new Date() },
         },
+        { trigger: HELPER_RESULT_TRIGGER },
         {
           // The active turn can finish before the follow-up has recorded its wait.
           trigger: "follow_up",

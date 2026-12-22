@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import type {
   AdapterContext,
   AgentRunRequest,
@@ -16,8 +17,8 @@ import {
   modelFallbackFailure,
   STEERING_CONTINUATION_PROMPT,
 } from "@rakazo/core";
-
 import { BACKGROUND_HELPER_TASK_CUE } from "../tasks/background-helpers.prompt.js";
+import { helperOutcome, withoutPriorReport } from "./scripted-helpers.js";
 import { REPLY_CONTEXT, withoutRunningSubagents } from "./scripted-prompt-blocks.js";
 import { scriptedTurns } from "./scripted-turns.js";
 
@@ -41,7 +42,7 @@ export class ScriptedAgentRuntime implements AgentRuntime {
     sent: AgentRunRequest,
     context?: Partial<AdapterContext>,
   ): AsyncIterable<AgentRuntimeEvent> {
-    const request = { ...sent, prompt: withoutRunningSubagents(sent.prompt) };
+    const request = { ...sent, prompt: withoutPriorReport(withoutRunningSubagents(sent.prompt)) };
     const controller = new AbortController();
     running.set(request.runId, controller);
     const signal = context?.signal ?? controller.signal;
@@ -802,18 +803,6 @@ code-b
       complete: true,
     },
   ];
-}
-
-/** The outcome a helper-result turn relays, from the block its prompt wraps it in. */
-function helperOutcome(
-  prompt: string,
-): { status: "completed" | "failed"; text: string } | undefined {
-  if (prompt.startsWith(BACKGROUND_HELPER_TASK_CUE)) return undefined;
-  const match =
-    /<helper_result from="[^"]*" status="(completed|failed)">\n([\s\S]*?)\n<\/helper_result>/.exec(
-      prompt,
-    );
-  return match ? { status: match[1] as "completed" | "failed", text: match[2]! } : undefined;
 }
 
 /**

@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import path from "node:path";
 import type {
   AdapterContext,
@@ -268,10 +269,15 @@ export async function readFileFromTool(
   if (isToolImage(bytes)) return imageToolResult(bytes, { path: filePath }, modelSeesImages);
   let decoded: string;
   try {
-    decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (filePath.toLowerCase().endsWith(".xlsx")) {
+      const { inspectWorkbook } = await import("./workbook-reader.js");
+      decoded = inspectWorkbook(bytes);
+    } else decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     return {
-      error: "file is not UTF-8 text; use open_path to inspect it",
+      error: filePath.toLowerCase().endsWith(".xlsx")
+        ? "Workbook unsupported, damaged or over inspection limits. Treat it as unverified."
+        : "file is not UTF-8 text; use open_path to inspect it",
       path: filePath,
     };
   }
