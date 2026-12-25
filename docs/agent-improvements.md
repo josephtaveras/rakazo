@@ -67,6 +67,13 @@ Earlier replies keep their own links.
 
 Run `scripts/helper-performance.sql` on a private local database as a read-only operator to compare the latest 25 user turns.
 It groups helper and result work with its initiating turn.
+Compare parent, helper and result tokens separately from the input, cache and output breakdown.
+The two breakdowns describe the same usage.
+Post-dispatch counts cover parent answer and retrieval calls recorded after the last successful helper dispatch.
+They can include useful independent work or delayed usage records.
+Retrieval tokens cover entire model calls involving history tools, including any answer, so they do not measure stored memory size.
+Use search and fetch errors to distinguish missing evidence from a slow synthesis.
+Page saves count tool attempts, including unsuccessful ones.
 A blank cost or token total indicates incomplete attribution.
 Recorded USD estimates for subscriptions do not represent invoices.
 Run the `memory-prospect-format` evaluation with a configured model to check whether a saved table preference survives a cleared conversation.
