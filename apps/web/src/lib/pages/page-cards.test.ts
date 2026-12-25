@@ -1,3 +1,4 @@
+// Modified in this fork to cover multiple revisions within one reply.
 import type { MessageBlock } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import { pageFrameHeight, projectPageCards } from "./page-cards";
@@ -27,6 +28,16 @@ describe("projectPageCards", () => {
     // The last page message has no reply after it yet, so it stays on its own.
     expect(view.isSuperseded("m2", page("p1", 1) as never)).toBe(true);
     expect(view.isSuperseded("m4", page("p1", 2) as never)).toBe(false);
+  });
+
+  it("shows each page once per reply while retaining the source message links", () => {
+    const view = projectPageCards([
+      { id: "first", role: "bot", blocks: [page("a", 1), page("b", 1)] },
+      { id: "revision", role: "bot", blocks: [page("a", 2)] },
+      { id: "reply", role: "bot", blocks: [text("Ready")] },
+    ]);
+    expect(view.pages.get("reply")).toEqual([page("a", 2), page("b", 1)]);
+    expect([...view.foldedInto.keys()]).toEqual(["first", "revision"]);
   });
 
   it("never folds into another bot's reply or across the user's turn", () => {

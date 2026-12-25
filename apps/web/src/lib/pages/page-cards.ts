@@ -1,3 +1,4 @@
+// Modified in this fork to collapse revisions within one reply.
 import type { MessageBlock } from "@rakazo/contracts";
 import { newestPageCards, pageCardSuperseded } from "@rakazo/core";
 
@@ -24,6 +25,11 @@ export function projectPageCards<
       return;
     }
   });
+  // Keep one preview per page in each reply. Earlier replies retain their own history.
+  for (const [replyId, cards] of pages) {
+    if (cards.length > 1)
+      pages.set(replyId, [...new Map(cards.map((card) => [card.pageId, card])).values()]);
+  }
   const lastCard = newestPageCards(messages, (id) => foldedInto.get(id) ?? id);
   return {
     visibleMessages: messages.filter((message) => !foldedInto.has(message.id)),

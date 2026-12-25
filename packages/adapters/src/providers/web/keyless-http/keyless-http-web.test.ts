@@ -1,3 +1,4 @@
+// Modified in this fork to remove duplicate search hits before limiting results.
 import type { AdapterContext, AgentToolExecutionResult } from "@rakazo/adapter-kit";
 import { WebProviderBusyError } from "@rakazo/adapter-kit";
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
@@ -429,6 +430,24 @@ describe("keyless HTTP web provider", () => {
     expect(page.title).toBe("Big");
     expect(page.text).toContain("Menu");
     expect(page.text).toContain("Closing paragraph");
+  });
+
+  it("skips duplicate hits before the cap but preserves distinct evidence", async () => {
+    const row = (url: string, snippet: string) =>
+      `<div class="result"><a class="result__a" href="${url}">Pricing</a><div class="result__snippet">${snippet}</div></div>`;
+    const first = row("https://example.test", "Monthly");
+    const hits = await parseDuckDuckGoResults(
+      first +
+        row("https://example.test/", " Monthly ") +
+        row("https://example.test/", "Annual") +
+        row("https://another.test", "Monthly"),
+      3,
+    );
+    expect(hits.map(({ url, snippet }) => [url, snippet])).toEqual([
+      ["https://example.test/", "Monthly"],
+      ["https://example.test/", "Annual"],
+      ["https://another.test/", "Monthly"],
+    ]);
   });
 
   it("parses HTML search results with a cap", async () => {

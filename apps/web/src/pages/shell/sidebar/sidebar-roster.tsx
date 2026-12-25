@@ -1,3 +1,5 @@
+// Modified in this fork to show the status of visible bots.
+
 import { i18n } from "@lingui/core";
 import { plural, t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -35,6 +37,7 @@ import { useSpaceRpc } from "../../../lib/query/space-rpc";
 import type { ChatMenuState } from "../chat/chat-context-menu";
 import { ChatMenu } from "../chat/chat-context-menu";
 import { useRedrawAtMidnight } from "../chat/use-redraw-at-midnight";
+import { MissionControl } from "./mission-control";
 import { SidebarSpace } from "./sidebar-space";
 import type { sidebarGroupsForSpaces } from "./space-sidebar";
 import type { useSidebarView } from "./use-sidebar-view";
@@ -711,6 +714,30 @@ export function SidebarRoster({
           onValueChange={(value) => setFilter(picker.organizationId(value))}
         />
       ) : null}
+      {!mini && !searching && (
+        <MissionControl
+          snapshot={activeSnapshot}
+          openSpaceChat={openSpaceChat}
+          bots={sidebarGroups.flatMap((group) =>
+            group.bots.flatMap((item) =>
+              item.kind === "bot"
+                ? [
+                    {
+                      id: item.chat.id,
+                      spaceId: item.chat.spaceId,
+                      name: item.chat.name,
+                      status: item.chat.status,
+                      origin: inbox.labels.get(item.chat.spaceId),
+                      error:
+                        rosterHasUndismissedRunError(item.chat.runErrorId, dismissedRunErrorIds) ||
+                        (active?.id === item.chat.id && Boolean(displayedRunError)),
+                    },
+                  ]
+                : [],
+            ),
+          )}
+        />
+      )}
       {renderGroups(grouped ? sidebarGroups.filter(combined) : sidebarGroups)}
       {[...spaceGroups].map(([spaceId, groups]) => {
         const first = groups[0]!;

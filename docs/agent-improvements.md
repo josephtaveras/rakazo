@@ -53,6 +53,16 @@ Import buffers the batch, checks access to target bots and commits all files tog
 Matching documents receive new revisions.
 Bot IDs must exist in the destination space.
 
+## Mission control
+
+Open Mission control from the expanded sidebar with two or more visible bots outside search.
+It groups bots in the current roster by attention, work in progress and other states.
+Selecting a bot opens its chat in the corresponding organization.
+The open direct chat also contributes unanswered requests from its loaded messages.
+Other chats show foreground status only, so a background helper can be waiting for approval even if its parent appears idle or queued.
+Multiple revisions of the same page attached to one reply share one preview.
+Earlier replies keep their own links.
+
 ## Measurement
 
 Run `scripts/helper-performance.sql` on a private local database as a read-only operator to compare the latest 25 user turns.

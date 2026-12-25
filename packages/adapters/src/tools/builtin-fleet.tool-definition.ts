@@ -124,7 +124,7 @@ export const fleetTools: ConnectorTool[] = [
           type: "string",
           enum: HelperRole.options,
           description:
-            "Researcher, planner and verifier have limited read tools. Implementer can act under normal approvals. General is the default.",
+            "Researcher, planner and verifier have limited read tools. For an artifact audit, save the draft first, then give the verifier its exact path or ID and checks. Implementer can act under normal approvals. General is the default.",
         },
         resume_from: {
           type: "string",
