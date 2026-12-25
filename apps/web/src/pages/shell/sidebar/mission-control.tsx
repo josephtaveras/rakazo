@@ -84,7 +84,8 @@ export function MissionControl({
               {bot.error ? (
                 <Trans>Error</Trans>
               ) : (
-                (compactRosterStatusLabel(bot.status) ??
+                (rosterWorkStatusLabel(bot.status) ??
+                compactRosterStatusLabel(bot.status) ??
                 (bot.status === "idle" ? <Trans>Idle</Trans> : null))
               )}
             </span>

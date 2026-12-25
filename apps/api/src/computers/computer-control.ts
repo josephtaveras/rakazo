@@ -36,6 +36,7 @@ import type { Actor, AwakeHours, ComputerStatus } from "@rakazo/contracts";
 import { COMPUTER_CONTROL_ALREADY_HELD } from "@rakazo/contracts";
 import {
   ACTIVE_RUN_STATUSES,
+  abortableDelay,
   ClientError,
   computerUsingRuns,
   controlAfterPause,
@@ -95,7 +96,8 @@ export async function acquireBootLease(
       if (holder?.status === "waiting_takeover") return { lease: holder.lease, owned: false };
       if (!holder || (ACTIVE_RUN_STATUSES as readonly string[]).includes(holder.status))
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, BOOT_LEASE_RETRY_MS));
+      await abortableDelay(BOOT_LEASE_RETRY_MS, input.signal);
+      input.signal?.throwIfAborted();
     }
   }
 }
@@ -523,6 +525,8 @@ export async function recordUnavailableSandbox(
   computer: Parameters<typeof needsOriginalDisk>[0] & {
     id: string;
     homeKey: string;
+    state: string;
+    screenGeneration: number;
     runningSince?: Date | null;
     spaceId: string;
     controlLeaseId: string | null;
@@ -531,6 +535,7 @@ export async function recordUnavailableSandbox(
   error: unknown,
 ): Promise<"recorded" | "stale"> {
   if (isSandboxPausedError(error)) {
+    if (computer.state !== "running") return "stale";
     // A mounted guest must keep its credentials until it can flush.
     const token =
       deps.home instanceof RemoteDiskAgentHomeStore
@@ -540,7 +545,9 @@ export async function recordUnavailableSandbox(
       where: {
         id: computer.id,
         providerRef: computer.providerRef,
+        kind: computer.kind,
         state: "running",
+        screenGeneration: computer.screenGeneration,
         maintenanceId: null,
         // Mount registration preserves the lifecycle stamp.
         homeDiskMountTokenId: token ?? null,
@@ -560,11 +567,21 @@ export async function recordUnavailableSandbox(
     return "recorded";
   }
   if (!isSandboxGoneError(error)) throw error;
+  if (computer.state !== "running") return "stale";
   getLogger().warn(`computer ${computer.id} sandbox ${computer.providerRef} is gone`, { error });
+  // Fence on state and screenGeneration so a stale answer cannot cancel a booting start
+  // or clear a running replacement that reused the same providerRef.
   const cleared = await deps.prisma.computer.updateMany({
-    where: { id: computer.id, providerRef: computer.providerRef },
+    where: {
+      id: computer.id,
+      providerRef: computer.providerRef,
+      kind: computer.kind,
+      state: "running",
+      screenGeneration: computer.screenGeneration,
+      maintenanceId: null,
+    },
     data: stoppedComputer({
-      machine: needsOriginalDisk(computer) ? "kept" : "gone",
+      machine: await lostMachine(deps.prisma, computer),
       control: "keep",
     }),
   });
@@ -579,6 +596,18 @@ export async function keepComputerAwake(deps: RouterDeps, computerId: string) {
     data: { updatedAt: new Date() },
   });
   scheduleComputerSleep(deps.jobs, computerId);
+}
+
+/**
+ * What to record for a machine its provider lost: the reference stays when its disk held the
+ * only current copy. Reads the row again, because a save can be refused after `computer` was read.
+ */
+export async function lostMachine(
+  prisma: PrismaClient,
+  computer: Parameters<typeof needsOriginalDisk>[0] & { id: string },
+): Promise<"kept" | "gone"> {
+  const current = await prisma.computer.findUnique({ where: { id: computer.id } });
+  return needsOriginalDisk(current ?? computer) ? "kept" : "gone";
 }
 
 export function withViewOnly(url: string, viewOnly: boolean) {

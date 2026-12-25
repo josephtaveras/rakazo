@@ -5,6 +5,7 @@ import {
   HelperReport,
   HelperRole,
   MCP_APP_MIME_TYPE,
+  ThinkingLevelSchema,
 } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -229,6 +230,7 @@ export async function startBackgroundHelper(
     role?: string;
     resumeFrom?: string;
     queueIfBusy?: boolean;
+    thinkingLevel?: string;
     executionId: string;
     effectKey: string;
   },
@@ -256,6 +258,10 @@ export async function startBackgroundHelper(
   const readOnly = role !== "general" && role !== "implementer";
   if (Boolean(input.modelProvider) !== Boolean(input.modelId)) {
     return { error: "model_provider and model_id must both be set" };
+  }
+  const { thinkingLevel } = input;
+  if (thinkingLevel && !ThinkingLevelSchema.safeParse(thinkingLevel).success) {
+    return { error: `thinking_level must be one of: ${ThinkingLevelSchema.options.join(", ")}` };
   }
   // An inherited parent pin is already stored and is not checked again.
   let modelProvider = input.modelProvider || (run.modelPinned ? run.modelProvider : "");
@@ -428,6 +434,7 @@ export async function startBackgroundHelper(
         delegatedFromRunId: originId,
         clientNonce,
         ...(modelProvider && modelId ? { modelProvider, modelId, modelPinned: true } : {}),
+        ...(thinkingLevel ? { thinkingLevel } : {}),
       },
       select: { id: true },
     });

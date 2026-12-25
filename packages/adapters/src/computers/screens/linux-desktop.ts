@@ -300,10 +300,15 @@ export class LinuxDesktop {
         [
           `DISPLAY=${layout.display}`,
           `RAKAZO_CDP_PORT=${layout.debugPort}`,
+          ...(request.command === "hydrate_session"
+            ? [`RAKAZO_BROWSER_PROFILE=${shellQuote(browserProfilePathForScreen(key, env))}`]
+            : []),
           // Uploads are confined to the bot's home, which is the workspace here.
           `HOME=${shellQuote(env.workspaceDir)}`,
           "RAKAZO_BROWSER_ARGS_STDIN=1",
-          ...(request.command !== "purchase_check" && this.host.browserVmMemory
+          ...(request.command !== "purchase_check" &&
+          request.command !== "hydrate_session" &&
+          this.host.browserVmMemory
             ? ["RAKAZO_BROWSER_VM_MEMORY=1"]
             : []),
           "/usr/local/bin/rakazo-page-browser",
@@ -312,13 +317,15 @@ export class LinuxDesktop {
       ),
       // Origin-bound fills carry saved logins and cards.
       `${JSON.stringify(request)}\n`,
-      PAGE_BROWSER_TIMEOUT_MS,
+      request.command === "run"
+        ? Math.min(65_000, Math.max(PAGE_BROWSER_TIMEOUT_MS, (request.timeoutMs ?? 25_000) + 5_000))
+        : PAGE_BROWSER_TIMEOUT_MS,
       context,
     );
     if (result.code === 124) {
       throw new Error(
         `${PAGE_BROWSER_TIMED_OUT}; the page may be busy or blocked by a dialog. ${
-          request.command === "act"
+          request.command === "act" || request.command === "run"
             ? "Inspect the screen before continuing."
             : "Retry once before using other tools."
         }`,

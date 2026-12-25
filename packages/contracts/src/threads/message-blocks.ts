@@ -1,6 +1,7 @@
 // Modified in this fork for agent delegation, reporting and memory guidance.
 import * as z from "zod";
 import { PAGE_TITLE_MAX_LENGTH } from "../artifacts/pages.js";
+import { BotEmailRecipientSchema } from "../bots/bot-email.js";
 import {
   botSecretDestinationSchema,
   LoginFieldLabels,
@@ -195,6 +196,9 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     detailFormat: z.enum(["text", "code"]).optional(),
     /** Older clients keep showing the text literally. */
     detailMarkdown: z.literal(true).optional(),
+    multiple: z.literal(true).optional(),
+    selectedIds: z.array(Id).optional(),
+    otherAnswer: z.string().optional(),
     /** A proposed routine edit. The detail remains readable by clients using the plain card. */
     routineUpdate: RoutineUpdateApproval.optional(),
     /** On a payment card, the order as the page shows it, drawn as a receipt in place of `detail`. */
@@ -217,6 +221,10 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     /** On a fetch approval, the site an "always" answer allows. */
     site: z.string().optional(),
     /** On a fetch approval, the card may also be answered to allow every site. */
+    emailEnvelope: z
+      .object({ to: z.array(BotEmailRecipientSchema), cc: z.array(BotEmailRecipientSchema) })
+      .optional(),
+    emailRecipients: z.array(BotEmailRecipientSchema).min(1).max(10).optional(),
     anySite: z.literal(true).optional(),
     status: z.enum(["pending", "answered"]).optional(),
     answer: z.string().optional(),
@@ -344,7 +352,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
    * Marks a user message as what woke the bot (a webhook, an email, a chat message). Its text
    * block is the bot's full prompt, so chats, previews and search leave the message out.
    */
-  z.object({ kind: z.literal("delivery") }),
+  z.object({ kind: z.literal("delivery"), hop: z.number().int().min(1).optional() }),
   z.object({
     kind: z.literal("progress"),
     text: z.string(),
@@ -555,6 +563,8 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     hasSharedFiles: z.literal(true).optional(),
     /** True when delivery explicitly left the recipient's chat unread. */
     markUnread: z.literal(true).optional(),
+    /** True when the sender already posted a user-visible message in its own chat during this run. */
+    senderMessagedUser: z.literal(true).optional(),
   }),
 ]);
 export type MessageBlock = z.infer<typeof MessageBlock>;
