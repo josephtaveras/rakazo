@@ -257,6 +257,26 @@ describe("runtime context policy", () => {
     }
   });
 
+  it("bounds older retrievable chat history and preserves recent turns without guessing intent", () => {
+    const { request, context } = fixture(40);
+    request.userTriggered = true;
+    const standalone = createRuntimeContextPolicy(request).prepareContext(context, model);
+    enableHistoryRetrieval(request);
+    const policy = createRuntimeContextPolicy(request);
+    const chat = policy.prepareContext(context, model);
+    expect(policy.getDecision()?.strategy).toBe("snapshots");
+    expect(JSON.stringify(chat.messages[0])).toContain("read_history");
+    const background = createRuntimeContextPolicy({
+      ...request,
+      userTriggered: false,
+    }).prepareContext(context, model);
+    expect(chat.messages.length).toBeLessThan(background.messages.length);
+    const forced = createRuntimeContextPolicy({ ...request, contextStrategy: "retrieval" });
+    expect(forced.prepareContext(context, model).messages).toEqual(background.messages);
+    expect(standalone.messages).toEqual(context.messages);
+    expect(chat.messages.slice(-8)).toEqual(context.messages.slice(-8));
+  });
+
   it("preserves a selected prefix across turns with a declared cache window", () => {
     const { request, context } = fixture(30);
     request.threadId = "declared-cache-thread";

@@ -461,7 +461,13 @@ export function selectBuiltinToolsForRun(options: {
           tool.name === "schedule_create" ? scheduleCreateWithTeammates : tool,
         )
       : offered;
-  return withShellScreenTool(routed);
+  const tools = withShellScreenTool(routed);
+  if (!ownChatRun || options.voiceCall) return tools;
+  return tools.map((tool) =>
+    ["schedule_create", "schedule_list", "update_bot", "update_preferences"].includes(tool.name)
+      ? { ...tool, deferred: true }
+      : tool,
+  );
 }
 
 /** Tools that open this bot's own screen, in the order the shell names them. */

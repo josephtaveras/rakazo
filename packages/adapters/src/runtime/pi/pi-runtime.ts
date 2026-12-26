@@ -110,7 +110,8 @@ function handsOffBatch(turn: AgentTurnContext) {
   return (
     calls.length === turn.toolResults.length &&
     calls.every((call) => call.name === "run_subagent") &&
-    calls.some((call) => call.arguments.wait_for_results === true) &&
+    (calls.length > 1 || calls[0]?.arguments.wait_for_results === true) &&
+    !calls.some((call) => call.arguments.wait_for_results === false) &&
     turn.toolResults.every((result) => {
       const details = result.details as { ok?: unknown; id?: unknown; error?: unknown } | undefined;
       return (

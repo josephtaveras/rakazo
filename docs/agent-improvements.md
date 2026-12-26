@@ -14,6 +14,9 @@ Roles do not select a provider or bypass model sharing consent.
 Specialists return `outcome`, `summary`, `evidence`, `changes`, `caveats` and `blockers`.
 Use `completed_with_caveats` for nonessential uncertainty, `completed` for a clean result, `requires_work` for a fixable failure and `blocked` for missing access.
 Helpers dispatched by the same turn share a pending result turn.
+Pi pauses after a batch consisting only of two or more successful helper assignments, including queued assignments.
+Set `wait_for_results` to true for a single assignment that should pause, or false on any assignment to keep dispatching or doing independent work.
+A mixed or failed batch leaves the parent active, as does a new steering message.
 The executor waits for dispatch and card settlement before leasing it, including after a restart.
 The model still controls the content of its answer and can create multiple artifacts during one turn.
 A researcher may set `retryable` to true for a specific missing fact with another viable source.
@@ -77,6 +80,14 @@ Page saves count tool attempts, including unsuccessful ones.
 A blank cost or token total indicates incomplete attribution.
 Recorded USD estimates for subscriptions do not represent invoices.
 Run the `memory-prospect-format` evaluation with a configured model to check whether a saved table preference survives a cleared conversation.
+
+## Chat context
+
+In ordinary owner chats, use `find_tool` and `use_tool` to access scheduling and settings tools on demand.
+Voice calls retain their direct tools.
+For user turns with both history tools and addressable messages, Pi can replace older messages with a navigation index when history exceeds the smaller of 8,192 estimated tokens and a quarter of the available input budget.
+Explicit strategy settings, declared cache windows and checkpoint recovery retain their own policies.
+The index points back to original messages and does not modify the saved chat.
 
 ## Checking changes against upstream
 

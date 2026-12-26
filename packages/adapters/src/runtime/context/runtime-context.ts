@@ -113,6 +113,7 @@ function historyAnchor(message: ContextMessage): boolean {
 
 /** Short earlier history is kept whole, instead of snapshots, when it fits this many tokens. */
 const SHORT_HISTORY_MAX_TOKENS = 16_384;
+const CHAT_HISTORY_MAX_TOKENS = 8192;
 /** With snapshots, the latest messages are still replayed whole. */
 const SNAPSHOT_RECENT_MESSAGES = 8;
 const SNAPSHOT_CATALOG_MAX_ENTRIES = 64;
@@ -129,6 +130,7 @@ export const CONTEXT_POLICY_SETTINGS = {
   rebuildHeadroom: REBUILD_HEADROOM,
   uncachedRebuildMinSavedTokens: UNCACHED_REBUILD_MIN_SAVED_TOKENS,
   shortHistoryMaxTokens: SHORT_HISTORY_MAX_TOKENS,
+  chatHistoryMaxTokens: CHAT_HISTORY_MAX_TOKENS,
   snapshotRecentMessages: SNAPSHOT_RECENT_MESSAGES,
   snapshotCatalogMaxEntries: SNAPSHOT_CATALOG_MAX_ENTRIES,
   snapshotCatalogMaxBytes: SNAPSHOT_CATALOG_MAX_BYTES,
@@ -338,16 +340,19 @@ export function createRuntimeContextPolicy(
   ): Prepared {
     const pruned = pruneForRebuild(source.messages, request.model.maxImagesPerPrompt);
     const ctx = pruned === source.messages ? source : { ...source, messages: pruned };
-    const standaloneHistoryFallback =
+    const canRetrieveHistory =
+      request.executeTool &&
+      ["read_history", "search_history"].every((name) =>
+        request.tools.some((tool) => tool.name === name),
+      );
+    const standaloneHistoryFallback = request.contextStrategy === undefined && !canRetrieveHistory;
+    // Prefer a declared cache window. Otherwise index only chats that can recover originals.
+    const chatIndex =
+      request.userTriggered &&
+      canRetrieveHistory &&
+      !request.turnCheckpoint &&
       request.contextStrategy === undefined &&
-      (!request.executeTool ||
-        !["read_history", "search_history"].every((name) =>
-          request.tools.some((tool) => tool.name === name),
-        ));
-    // An explicitly declared cache window opts this connection into prefix reuse.
-    // Without history retrieval, preserve fitting originals instead of replacing
-    // them with cold snapshots the caller cannot follow back to the source.
-    // Unknown/disabled caches retain the default; explicit overrides still win.
+      request.history.every((entry) => entry.id);
     const retention = request.model.cacheCapabilities?.retentionMs;
     const strategy =
       // A restored turn must fit even when the unbounded diagnostic baseline was selected.
@@ -360,7 +365,9 @@ export function createRuntimeContextPolicy(
       Number.isFinite(retention) &&
       retention > 0
         ? "cache-aware"
-        : DEFAULT_CONTEXT_STRATEGY);
+        : chatIndex
+          ? "snapshots"
+          : DEFAULT_CONTEXT_STRATEGY);
     metadataPresent = ctx.messages.some((message) =>
       Boolean((message as Message & OriginalMetadata).rakazoHistory),
     );
@@ -481,7 +488,7 @@ export function createRuntimeContextPolicy(
     const historical = messages.slice(0, currentIndex);
     const historicalContent = historical.filter((message) => message.role !== "system");
     const shortHistoryAllowance = Math.min(
-      SHORT_HISTORY_MAX_TOKENS,
+      chatIndex && strategy === "snapshots" ? CHAT_HISTORY_MAX_TOKENS : SHORT_HISTORY_MAX_TOKENS,
       Math.max(0, Math.floor((contextWindow - reserve - fixed) / 4)),
     );
     // Short originals can cost less than another lookup. Retain them when their

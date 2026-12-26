@@ -134,7 +134,7 @@ export const fleetTools: ConnectorTool[] = [
         wait_for_results: {
           type: "boolean",
           description:
-            "Set true on the last assignment when all remaining work depends on helpers. Send assignments together without other tools. Accepted work resumes automatically in one result turn.",
+            "Send all assignments together. Multiple accepted assignments pause for one combined result. Set false if more assignments or independent work remain, true to wait for a single helper.",
         },
         queue_if_busy: {
           type: "boolean",

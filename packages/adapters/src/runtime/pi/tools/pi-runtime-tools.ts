@@ -351,7 +351,9 @@ function toAgentTool(
           task: String(raw.task ?? ""),
           ...(raw.role ? { role: String(raw.role) } : {}),
           ...(raw.resume_from ? { resume_from: String(raw.resume_from) } : {}),
-          ...(raw.wait_for_results === true ? { wait_for_results: true } : {}),
+          ...(typeof raw.wait_for_results === "boolean"
+            ? { wait_for_results: raw.wait_for_results }
+            : {}),
           ...(raw.queue_if_busy === true ? { queue_if_busy: true } : {}),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
