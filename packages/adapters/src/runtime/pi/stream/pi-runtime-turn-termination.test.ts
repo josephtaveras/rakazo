@@ -215,6 +215,66 @@ it("saves one complete parallel batch before the next request and none for its r
   expect(providerState.stream).toHaveBeenCalledTimes(2);
 });
 
+it.each(["accepted", "queued", "failed", "steered", "keep working", "mixed"])(
+  "hands off only a complete, accepted delegation batch: %s",
+  async (scenario) => {
+    const helper = (id: string, wait = false): ScriptedCall => ({
+      type: "toolCall",
+      id,
+      name: "run_subagent",
+      arguments: { name: id, task: "Check evidence", ...(wait ? { wait_for_results: true } : {}) },
+    });
+    const executeTool = vi.fn(async (_name: string, args: Record<string, unknown>) =>
+      scenario === "failed" && args.name === "first"
+        ? { error: "full" }
+        : { ok: true, id: args.name, queued: scenario === "queued" },
+    );
+    providerState.stream
+      .mockImplementationOnce(() =>
+        toolCalls(primary, [
+          helper("first"),
+          helper("last", scenario !== "keep working"),
+          ...(scenario === "mixed"
+            ? [
+                {
+                  type: "toolCall" as const,
+                  id: "files",
+                  name: "list_files",
+                  arguments: { path: "" },
+                },
+              ]
+            : []),
+        ]),
+      )
+      .mockImplementation(() => reply(primary, "continued"));
+    let steered = false;
+    const events = await run(
+      request(executeTool, {
+        tools: [
+          ...tools,
+          {
+            name: "run_subagent",
+            description: "delegate",
+            inputSchema: { type: "object" },
+            readOnly: false,
+          },
+        ],
+        claimSteering: async () => {
+          if (scenario !== "steered" || steered || !executeTool.mock.calls.length) return [];
+          steered = true;
+          return [{ id: "s", messageId: "m", text: "Change the task", origin: "user" }];
+        },
+      }),
+    );
+    const wait = scenario === "accepted" || scenario === "queued";
+    expect(providerState.stream).toHaveBeenCalledTimes(wait ? 1 : 2);
+    expect(events.at(-1)).toEqual(
+      wait ? { type: "done", waitingForHelpers: true } : { type: "done", text: "continued" },
+    );
+    expect(steered).toBe(scenario === "steered");
+  },
+);
+
 it("ends the live turn at a repeated refusal mixed with another tool call", async () => {
   const { executeTool, names } = refusingExecutor();
   providerState.stream

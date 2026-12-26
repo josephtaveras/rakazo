@@ -43,6 +43,7 @@ export function createWebProvider(
   const direct = new KeylessHttpWebProvider(options);
   const primary = singleWebProvider(primaryKind, direct, options);
   if (!fallbackKinds.length) {
+    if (primary.provider === direct) return webWithProviderFallbacks([direct], [direct], direct);
     return primary.directFallback
       ? webWithFetchFallback(primary.provider, direct)
       : primary.provider;

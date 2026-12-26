@@ -23,6 +23,7 @@ import {
   isPersonalCheckIn,
   isStrategicInitiativeRun,
 } from "../../routines/strategic-initiative.js";
+import { estimateTextTokens } from "../../runtime/context/context-selection.js";
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { turnMediaLoader } from "../../storage/thread-artifacts.js";
 import {
@@ -325,6 +326,9 @@ function modelTurnRequest(
         operationId: runId,
       });
     },
+    ...(turnData && redactedMemoryContext
+      ? { memoryPromptTokens: estimateTextTokens(JSON.stringify(redactedMemoryContext)) }
+      : {}),
     prompt: turnData ? `${prompt}\n\n${turnData}` : prompt,
     ...(speakers &&
     (run.trigger === "user" || (run.trigger === "follow_up" && sourceMessage?.role === "user"))

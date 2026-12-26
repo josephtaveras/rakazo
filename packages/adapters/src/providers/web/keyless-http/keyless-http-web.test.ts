@@ -45,6 +45,7 @@ describe("keyless HTTP web provider", () => {
   it.each([
     [202, '<form id="challenge-form" action="//duckduckgo.com/anomaly.js"></form>'],
     [204, null],
+    [403, "Forbidden"],
     [200, '<form id="challenge-form" action="//duckduckgo.com/anomaly.js"></form>'],
   ])("fails over when HTTP %i does not deliver a search result page", async (status, html) => {
     const primary = new KeylessHttpWebProvider({
@@ -57,6 +58,24 @@ describe("keyless HTTP web provider", () => {
     const request = { query: "example" };
     await expect(primary.search(request, ctx)).rejects.toThrow(WebProviderBusyError);
     await expect(chain.search(request, ctx)).resolves.toEqual(fallback.searchHits);
+  });
+
+  it("cools down blocked searches without blocking direct page reads", async () => {
+    let requests = 0;
+    const provider = createWebProvider("keyless-http", {
+      fetch: async () => {
+        requests++;
+        return new Response("Forbidden", { status: 403 });
+      },
+      resolveHostname: publicResolver,
+    });
+    await expect(provider.search({ query: "one" }, ctx)).rejects.toThrow(WebProviderBusyError);
+    await expect(provider.search({ query: "two" }, ctx)).rejects.toThrow(WebProviderBusyError);
+    expect(requests).toBe(1);
+    await expect(provider.fetch({ url: "https://example.test/doc" }, ctx)).rejects.toThrow(
+      "HTTP 403",
+    );
+    expect(requests).toBe(2);
   });
 
   it("ends the search on a genuine empty results page", async () => {
