@@ -69,7 +69,6 @@ describe("built-in tool bridge", () => {
       "request_secret",
       "request_takeover",
       "run_subagent",
-      "schedule_list",
       "search_history",
       "shell",
       "skill_read",
@@ -79,7 +78,7 @@ describe("built-in tool bridge", () => {
       "web_search",
       "write_file",
     ]);
-    // Measure what Pi sends for the listed tools on an owner chat run.
+    // Measure the schemas Pi actually sends after validation branches are flattened.
     const definitions = toAgentTools(
       ownerChat,
       hostFor(async () => ({ ok: true })),
@@ -100,6 +99,17 @@ describe("built-in tool bridge", () => {
         "message_group",
       ]),
     );
+  });
+
+  it("loads settings and scheduling schemas on demand in owner chats", async () => {
+    const { deferred } = partitionTools(ownerChat);
+    for (const name of ["schedule_create", "schedule_list", "update_bot", "update_preferences"]) {
+      const hit = await find(deferred, { names: [name] });
+      expect(hit.tools[0]).toMatchObject({
+        name,
+        inputSchema: ownerChat.find((tool) => tool.name === name)!.inputSchema,
+      });
+    }
   });
 
   it("defers cross-owner agent connection tools and pins update_bot only on creation intros", () => {
@@ -194,7 +204,9 @@ describe("built-in tool bridge", () => {
   });
 
   it("lists every tool when none is deferred", () => {
-    const core = ownerChat.filter((tool) => CORE_BUILTIN_TOOL_NAMES.has(tool.name));
+    const core = ownerChat.filter(
+      (tool) => !tool.deferred && CORE_BUILTIN_TOOL_NAMES.has(tool.name),
+    );
     expect(partitionTools(core)).toEqual({ listed: core, deferred: [] });
   });
 
