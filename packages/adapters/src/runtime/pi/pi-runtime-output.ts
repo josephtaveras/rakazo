@@ -489,6 +489,9 @@ export function createTurnOutput(host: ToolHost, quotaContinuation?: { text: str
     endAtToolResult(reply: string | undefined) {
       terminatedReply = reply ?? terminatedReply;
     },
+    finishDelegation() {
+      toolWorkPendingFinal = false;
+    },
     expectFinalReply() {
       toolWorkPendingFinal = true;
     },

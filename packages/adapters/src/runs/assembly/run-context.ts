@@ -297,6 +297,7 @@ export interface RunState {
     /** A sign-up the bot started and no call has finished waiting on. */
     signUp?: CredentialProxySignUpState;
   };
+  waitingForHelpers?: boolean;
   handedOff: boolean;
   terminalCheckpointComplete: boolean;
 }

@@ -853,6 +853,7 @@ export function createRuntimeContextPolicy(
               previous.rebuiltTokens,
               previous.appends,
               retention === 0 || expired,
+              available,
             );
       }
       if (previous && appended && append) {

@@ -507,6 +507,7 @@ export function fallbackAwareModelStream(
                 status,
                 event.error.errorMessage,
                 target.model.contextWindow,
+                () => estimateModelContextTokens(requestContext(), estimatePiImageTokens),
               );
               const contextWindow =
                 requestWindow ??

@@ -205,6 +205,7 @@ export async function consumeRunEvents(
         });
       } else if (event.type === "done") {
         settleHeldTurn(ctx, heldTurn, false);
+        if (event.waitingForHelpers) ctx.state.waitingForHelpers = true;
         recordExplicitNoResponse(reply, event.text ?? "");
         if (!reply.assembled && event.text) {
           if (reply.publishedMidTurnUserMessage || reply.discardedMidTurnNarration) {

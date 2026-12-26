@@ -18,7 +18,12 @@ import {
   pageWindow,
 } from "../../../web/web-limits.js";
 import type { ResolveHostname } from "../../../web/web-ssrf.js";
-import { decodeWebText, fetchSafeWebBytes, fetchSafeWebText } from "../../../web/web-ssrf.js";
+import {
+  decodeWebText,
+  fetchSafeWebBytes,
+  fetchSafeWebText,
+  WebHttpError,
+} from "../../../web/web-ssrf.js";
 
 export {
   clampMaxChars,
@@ -110,6 +115,19 @@ export class KeylessHttpWebProvider implements WebProvider {
       maxBytes: 1024 * 1024,
       userAgent: this.userAgent,
       signal: request.signal ?? context.signal,
+    }).catch((error: unknown) => {
+      // A block at the public search endpoint says nothing about access to a requested page.
+      if (
+        this.searchBackend === duckDuckGoHtmlSearchBackend &&
+        error instanceof WebHttpError &&
+        error.status === 403
+      ) {
+        throw new WebProviderBusyError(SEARCH_UNAVAILABLE, {
+          cause: error,
+          retryAfterMs: error.retryAfterMs,
+        });
+      }
+      throw error;
     });
     if (status !== 200) throw new WebProviderBusyError(SEARCH_UNAVAILABLE);
     return this.searchBackend.parse(body, maxResults);

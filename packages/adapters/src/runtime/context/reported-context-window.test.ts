@@ -32,6 +32,7 @@ it.each([
 });
 
 it("ignores other providers and windows that are not smaller", () => {
+  expect(reportedContextWindow("openai-codex", vllm(), 262_144)).toBeUndefined();
   expect(reportedContextWindow("openrouter", llamaCpp(), 262_144)).toBeUndefined();
   expect(reportedContextWindow("openai-compatible", llamaCpp(), 1740)).toBeUndefined();
 });

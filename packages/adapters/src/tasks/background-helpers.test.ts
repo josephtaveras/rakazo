@@ -9,7 +9,12 @@ import type { RunContext } from "../runs/assembly/run-context.js";
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
 import { messagingTools } from "../runs/tools/run-tools-messaging.js";
 import { fleetTools } from "../tools/builtin-fleet.tool-definition.js";
-import { helperReport, returnHelperOutcome, startBackgroundHelper } from "./background-helpers.js";
+import {
+  helperReport,
+  helperRunLimits,
+  returnHelperOutcome,
+  startBackgroundHelper,
+} from "./background-helpers.js";
 import { HELPER_MODEL_DECLINED, startedNote } from "./background-helpers.prompt.js";
 
 vi.mock("@rakazo/db", async (original) => ({
@@ -18,6 +23,16 @@ vi.mock("@rakazo/db", async (original) => ({
   createThreadMessageInTransaction: vi.fn(async () => ({ id: "card" })),
   appendEventInTransaction: vi.fn(async () => ({ seq: 7 })),
 }));
+
+it("gives narrower read-only and recovery scopes smaller windows", () => {
+  const full = helperRunLimits(null);
+  const research = helperRunLimits("background-helper-read:task");
+  const recovery = helperRunLimits("background-helper-read:recover:task");
+  expect(research.contextBudgetTokens).toBeLessThan(full.contextBudgetTokens);
+  expect(recovery.contextBudgetTokens).toBeLessThan(research.contextBudgetTokens);
+  expect(recovery.wrapUpAfterToolCalls).toBe(20);
+  expect(helperRunLimits("background-helper:task")).toEqual(full);
+});
 
 const START = {
   name: "scout",

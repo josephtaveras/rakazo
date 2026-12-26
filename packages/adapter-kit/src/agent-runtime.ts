@@ -190,6 +190,8 @@ export interface AgentRunRequest {
   recentRoutineHistory?: boolean;
   /** Input tokens each model call stays under when that is less than the model's window. */
   contextBudgetTokens?: number;
+  /** Estimated durable memory embedded in the live prompt, for usage diagnostics only. */
+  memoryPromptTokens?: number;
   /** Tool calls after which the run is told to finish with what it has; later calls are refused. */
   wrapUpAfterToolCalls?: number;
   /**
@@ -491,7 +493,7 @@ export type AgentRuntimeEvent =
       progress?: string;
       result?: string;
     }
-  | { type: "done"; text?: string };
+  | { type: "done"; text?: string; waitingForHelpers?: boolean };
 
 export interface AgentRuntimeCapabilities {
   streaming: boolean;

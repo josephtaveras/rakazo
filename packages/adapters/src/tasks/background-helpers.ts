@@ -132,9 +132,10 @@ export function isRecoveryTurn(run: { trigger: string; clientNonce?: string | nu
   );
 }
 export function helperRunLimits(nonce: string | null) {
-  return nonce?.startsWith(`${READ_PREFIX}recover:`)
-    ? { ...HELPER_RUN_LIMITS, wrapUpAfterToolCalls: 20 }
-    : HELPER_RUN_LIMITS;
+  if (!nonce?.startsWith(READ_PREFIX)) return HELPER_RUN_LIMITS;
+  if (nonce.startsWith(`${READ_PREFIX}recover:`))
+    return { contextBudgetTokens: 32_000, wrapUpAfterToolCalls: 20 };
+  return { ...HELPER_RUN_LIMITS, contextBudgetTokens: 64_000 };
 }
 const READ_TOOLS = new Set([
   "list_files",

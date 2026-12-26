@@ -1,5 +1,7 @@
+import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai";
 import type {
   AdapterContext,
   AgentRunRequest,
@@ -19,7 +21,12 @@ import { CUT_REPLY_CONTINUATION_PROMPT } from "../../runs/assembly/continuation.
 import { uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { restoreTurnCheckpoint, serializeTurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
-import { ContextBudgetError } from "../context/context-selection.js";
+import {
+  ContextBudgetError,
+  estimateContextTokens,
+  estimateTextTokens,
+  providerContextPrefix,
+} from "../context/context-selection.js";
 import { projectReplayedToolResults } from "../context/replayed-tool-results.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { createRuntimeContextPolicy, withLeadingUser } from "../context/runtime-context.js";
@@ -94,6 +101,28 @@ export interface PiAgentRuntimeOptions {
       usage: AgentUsage;
     },
   ) => void;
+}
+
+// Pi completes all siblings before finishTurn. A mixed or failed batch still needs the parent.
+function handsOffBatch(turn: AgentTurnContext) {
+  if (!turn.toolResults.length || turn.message?.role !== "assistant") return false;
+  const calls = turn.message.content.filter((part) => part.type === "toolCall");
+  return (
+    calls.length === turn.toolResults.length &&
+    calls.every((call) => call.name === "run_subagent") &&
+    calls.some((call) => call.arguments.wait_for_results === true) &&
+    turn.toolResults.every((result) => {
+      const details = result.details as { ok?: unknown; id?: unknown; error?: unknown } | undefined;
+      return (
+        result.toolName === "run_subagent" &&
+        !result.isError &&
+        details?.ok === true &&
+        typeof details.id === "string" &&
+        details.id.length > 0 &&
+        details.error == null
+      );
+    })
+  );
 }
 
 export class PiAgentRuntime implements AgentRuntime {
@@ -348,6 +377,42 @@ export class PiAgentRuntime implements AgentRuntime {
           onUsage: (usage: AgentUsage) => {
             contextPolicy.onUsage(usage);
             const decision = contextPolicy.getDecision();
+            if (decision && sentContext) {
+              const { messages } = normalizeContext(sentContext.context);
+              const tools = getCurrentTools(messages);
+              const history = [];
+              const results = [];
+              for (const message of messages) {
+                if ("rakazoHistory" in message && message.rakazoHistory) history.push(message);
+                else if (message.role === "toolResult") results.push(message);
+              }
+              const estimateMessages = (items: Context["messages"]) =>
+                items.length
+                  ? estimateContextTokens(
+                      providerContextPrefix("", [], items).messages,
+                      estimatePiImageTokens,
+                    )
+                  : 0;
+              getLogger().info("model.context_usage", {
+                runId: request.runId,
+                strategy: decision.strategy,
+                operation: request.usageOperationKind ?? "answer",
+                estimates: {
+                  total: decision.estimatedInputTokens,
+                  instructions: estimateTextTokens(getCurrentSystemPrompt(messages)),
+                  schemas: tools?.length ? estimateContextTokens(tools) : 0,
+                  history: estimateMessages(history),
+                  toolResults: estimateMessages(results),
+                  memoryInPrompt: request.memoryPromptTokens ?? 0,
+                },
+                measured: {
+                  uncached: usage.inputTokens,
+                  read: usage.cacheReadTokens,
+                  write: usage.cacheWriteTokens,
+                  generated: usage.outputTokens,
+                },
+              });
+            }
             if (decision?.turnReuse) {
               const { previousInputTokens, ...diagnostic } = decision.turnReuse;
               getLogger().info("model.turn_cache", {
@@ -588,6 +653,7 @@ export class PiAgentRuntime implements AgentRuntime {
               mode === "computer",
             );
         }
+        let waitingForHelpers = false;
         agent = new Agent({
           sessionId: conversationSessionId(request.threadId, request.botId),
           steeringMode: "all",
@@ -653,6 +719,23 @@ export class PiAgentRuntime implements AgentRuntime {
               })
             ) {
               return { action: "end" };
+            }
+            if (
+              !signal.aborted &&
+              !turnSignal?.aborted &&
+              !finishedShells &&
+              !host.pendingShells.length &&
+              !output.joiningReply &&
+              handsOffBatch(turn) &&
+              !agent.hasQueuedMessages()
+            ) {
+              const steering = await prepared.claimSteering();
+              if (steering) {
+                for (const message of steering) agent.steer(message);
+              } else {
+                waitingForHelpers = true;
+                return { action: "end" };
+              }
             }
             if (turn.toolResults.length > 0 && !signal.aborted) {
               const next = budget.afterTools();
@@ -838,6 +921,7 @@ export class PiAgentRuntime implements AgentRuntime {
           }
         }
 
+        if (waitingForHelpers) output.finishDelegation();
         const { streamed, budgetExceeded, terminalMessage } = await output.finish(agent, {
           ignoredWrapUp: budget.ignoredWrapUp,
           fallbackState,
@@ -864,7 +948,11 @@ export class PiAgentRuntime implements AgentRuntime {
               );
           if (transcript) request.onTranscript(transcript);
         }
-        queue.push(streamed.trim() ? { type: "done", text: streamed } : { type: "done" });
+        queue.push({
+          type: "done",
+          ...(streamed.trim() ? { text: streamed } : {}),
+          ...(waitingForHelpers ? { waitingForHelpers: true } : {}),
+        });
       } catch (error) {
         span?.setStatus({ status: "error" });
         const message = sanitizeError(error instanceof Error ? error.message : String(error));

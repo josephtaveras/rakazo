@@ -102,6 +102,7 @@ function builtinParameters(tool: ConnectorTool) {
       task: Type.String(),
       role: Type.Optional(stringEnum(HelperRole.options, {})),
       resume_from: Type.Optional(Type.String()),
+      wait_for_results: Type.Optional(Type.Boolean()),
       queue_if_busy: Type.Optional(Type.Boolean()),
       instructions: Type.Optional(Type.String()),
       model_provider: Type.Optional(Type.String()),

@@ -926,6 +926,14 @@ describe("rebuildPaysOff with the prompt cache off", () => {
       false,
     );
   });
+  it("reclaims stale context near capacity without rebuilding for tiny savings", () => {
+    expect(
+      rebuildPaysOff(kept, { tokens: 50_000, images: 0 }, 50_000, 55_000, 4, false, 65_000),
+    ).toBe(true);
+    expect(
+      rebuildPaysOff(kept, { tokens: 59_000, images: 0 }, 59_000, 55_000, 4, false, 65_000),
+    ).toBe(false);
+  });
   it("leaves the cached cost balance alone by default", () => {
     expect(rebuildPaysOff(kept, { tokens: 50_000, images: 0 }, 50_000, 55_000, 4)).toBe(false);
   });

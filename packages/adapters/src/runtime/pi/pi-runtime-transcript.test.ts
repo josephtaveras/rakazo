@@ -381,6 +381,25 @@ describe("Pi turn transcript", () => {
           instructionDigests: { directory: "b".repeat(64), group: "c".repeat(64) },
         },
       ]);
+      const usage = sink.events.filter((e) => e.message === "model.context_usage");
+      expect(usage).toHaveLength(3);
+      expect(usage[0]).toMatchObject({
+        estimates: {
+          toolResults: 0,
+          instructions: expect.any(Number),
+          schemas: expect.any(Number),
+          total: expect.any(Number),
+        },
+        measured: { generated: expect.any(Number) },
+      });
+      expect(usage[0]).not.toMatchObject({ estimates: { instructions: 0 } });
+      expect(usage[0]).not.toMatchObject({ estimates: { schemas: 0 } });
+      expect(usage[1]).not.toMatchObject({ estimates: { toolResults: 0 } });
+      expect(usage[1]).toMatchObject({
+        estimates: { toolResults: expect.any(Number) },
+        measured: { uncached: 1 },
+      });
+      expect(JSON.stringify(usage)).not.toContain("private");
       const events = sink.events.filter((e) => e.message === "model.turn_cache");
       expect(events).toHaveLength(2);
       expect(events[1]).toMatchObject({

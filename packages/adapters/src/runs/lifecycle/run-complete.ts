@@ -483,7 +483,10 @@ async function finalReply(ctx: RunContext) {
       emptyResponseText: ctx.emptyResponseText,
       suppressOutput: ctx.state.handedOff || isBackgroundRunTrigger(run.trigger),
       skipEmptyFallback:
-        reply.publishedTerminalSubagent || reply.publishedMidTurnUserMessage || answeredByBroadcast,
+        ctx.state.waitingForHelpers ||
+        reply.publishedTerminalSubagent ||
+        reply.publishedMidTurnUserMessage ||
+        answeredByBroadcast,
     });
   }
   const blocks = ctx.state.handedOff

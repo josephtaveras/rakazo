@@ -131,6 +131,11 @@ export const fleetTools: ConnectorTool[] = [
           description:
             "Completed or failed helper card id in this chat. Continue from its report in a fresh context. Check uncertain effects before retrying.",
         },
+        wait_for_results: {
+          type: "boolean",
+          description:
+            "Set true on the last assignment when all remaining work depends on helpers. Send assignments together without other tools. Accepted work resumes automatically in one result turn.",
+        },
         queue_if_busy: {
           type: "boolean",
           description:

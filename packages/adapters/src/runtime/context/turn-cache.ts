@@ -119,7 +119,7 @@ export interface TurnDiagnostic {
   latestTurnChanged?: boolean;
 }
 
-/** A rebuild breaks the cached prefix, so it must drop at least this much stale content (estimated). */
+/** Minimum estimated saving for a cached rebuild under normal pressure. */
 export const REBUILD_MIN_SAVED_TOKENS = 16_384;
 /**
  * Images a run may carry beyond what a rebuild keeps before rebuilding pays off anyway. Cache
@@ -152,10 +152,13 @@ export function rebuildPaysOff(
   rebuiltTokens: number,
   appends: number,
   cacheOff = false,
+  available = Infinity,
 ): boolean {
   const stale = kept.tokens - fresh.tokens;
   const growth = (kept.tokens - rebuiltTokens) / (appends + 1);
   if (cacheOff && stale >= UNCACHED_REBUILD_MIN_SAVED_TOKENS) return true;
+  // At 90% capacity, reclaim substantial stale evidence before the next result forces a rebuild.
+  if (kept.tokens >= available * 0.9 && stale >= REBUILD_MIN_SAVED_TOKENS / 2) return true;
   return (
     (stale >= REBUILD_MIN_SAVED_TOKENS && stale * stale >= 25 * rewrittenTokens * growth) ||
     kept.images - fresh.images >= REBUILD_MAX_STALE_IMAGES
