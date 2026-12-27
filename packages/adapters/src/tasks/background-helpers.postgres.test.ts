@@ -189,7 +189,11 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
         expect(await attachmentReview(parent, bytes)).toBe("blocked");
         expect(await delegatedTaskProgress(parent, true)).toBe("handoff");
         expect(await delegatedTaskProgress(parent, false)).toBeUndefined();
-        await recordReviewedFile({ deps, run: h.run } as never, bytes);
+        await recordReviewedFile({ deps, run: h.run } as never, bytes, {
+          startLine: 1,
+          endLine: 1,
+          totalLines: 1,
+        });
       });
       await finish(
         h,

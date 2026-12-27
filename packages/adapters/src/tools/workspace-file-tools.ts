@@ -23,6 +23,7 @@ import { publishOrReplaceRunBlock } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../runtime/pi/pi-runtime-limits.js";
 import { attachWorkspaceFileToThread } from "../storage/thread-artifacts.js";
+import type { FileCoverage } from "../tasks/delegated-task.js";
 import type { PlotSpec } from "./plot-tool.js";
 import {
   assertPlotDataWithinLimits,
@@ -76,6 +77,7 @@ type ReadFileRangeResult = {
   totalLines: number;
   startLine: number;
   endLine: number;
+  truncated?: boolean;
   nextOffset?: number;
   note?: string;
 };
@@ -154,6 +156,7 @@ function readFileRangeResult(
   if (lo > 0) return rangeResult(lo);
   // Not even one whole line fits: cut the first requested line and say so.
   const cutBase = {
+    truncated: true,
     path: filePath,
     totalLines,
     startLine: offset,
@@ -240,7 +243,7 @@ export async function readFileFromTool(
   args: Record<string, unknown>,
   readStoppedFile?: (storedPath: string, maxBytes: number) => Promise<Uint8Array | undefined>,
   modelSeesImages = false,
-  inspected?: (bytes: Uint8Array) => Promise<void>,
+  inspected?: (bytes: Uint8Array, coverage: FileCoverage) => Promise<void>,
 ) {
   const { botId, computerMode, computer, context, runSecrets } = workspace;
   const filePath = String(args.path ?? "");
@@ -285,7 +288,10 @@ export async function readFileFromTool(
   // Redact the whole decoded text before any line is selected, so a secret is never
   // split across a chunk boundary by the range cut.
   const result = readFileRangeResult(filePath, redactSecrets(decoded, runSecrets), args);
-  if (!("error" in result)) await inspected?.(bytes);
+  if (inspected && !("error" in result) && !result.truncated) {
+    const { startLine, endLine, totalLines } = result;
+    await inspected(bytes, { startLine, endLine, totalLines });
+  }
   return result;
 }
 

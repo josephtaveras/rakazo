@@ -13,6 +13,7 @@ import { TOOL_IMAGE_MAX_BYTES } from "../media/tool-result-image.js";
 import { IMAGE_MODEL_CANNOT_SEE } from "../media/tool-result-image.prompt.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../runtime/pi/pi-runtime-limits.js";
+import { attachmentReview, recordReviewedFile } from "../tasks/delegated-task.js";
 import type { RunWorkspace } from "./workspace-file-tools.js";
 import { matchesRunChart, readFileFromTool, renderPlotFromTool } from "./workspace-file-tools.js";
 
@@ -949,5 +950,114 @@ describe("renderPlotFromTool chart deduplication", () => {
     );
     expect(messages).toHaveLength(5);
     expect(messages[4]?.runId).toBe("run-2");
+  });
+});
+
+function verifierFixture() {
+  let verifier = "a";
+  const events: { runId: string; payload: unknown }[] = [];
+  const deps = {
+    events: {
+      append: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    },
+    prisma: {
+      run: {
+        findMany: async () => [
+          {
+            id: verifier,
+            status: "completed",
+            sourceMessage: {
+              id: "card",
+              blocks: [
+                {
+                  kind: "subagent",
+                  agentId: verifier,
+                  name: "Reviewer",
+                  task: "Check",
+                  role: "verifier",
+                  status: "completed",
+                  report: {
+                    outcome: "completed",
+                    summary: "Checked",
+                    evidence: "read",
+                    changes: "",
+                    blockers: "",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      event: {
+        findMany: async ({ where }: { where: { runId: string } }) =>
+          events.filter((e) => e.runId === where.runId),
+      },
+    },
+  };
+  return {
+    events,
+    switchVerifier: (id: string) => {
+      verifier = id;
+    },
+    review: (bytes: Uint8Array) =>
+      attachmentReview({ deps, run: { id: "parent", trigger: "user" } } as never, bytes, true),
+    read: (bytes: Uint8Array, args: Record<string, unknown> = {}, vision = false) => {
+      const { sandbox, workspace } = fileWorkspace(bytes);
+      const ctx = { deps, run: { id: verifier } } as never;
+      return readFileFromTool(
+        sandbox,
+        workspace,
+        { path: "result.txt", ...args },
+        undefined,
+        vision,
+        (...evidence) => recordReviewedFile(ctx, ...evidence),
+      );
+    },
+  };
+}
+
+describe("attachment evidence from read_file", () => {
+  it("rejects a one-line sample and legacy digest-only evidence", async () => {
+    const f = verifierFixture();
+    const bytes = Buffer.from("first\nlast");
+    await f.read(bytes, { limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    const event = f.events[0]!;
+    const { digest } = event.payload as { digest: string };
+    event.payload = { digest };
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes);
+    expect(await f.review(bytes)).toBe("approved");
+  });
+  it("requires all pages of the same version in the same verifier run", async () => {
+    const f = verifierFixture();
+    const bytes = Buffer.from("first\nmiddle\nlast");
+    await f.read(bytes, { limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 3 });
+    await f.read(Buffer.from("edit\nmiddle\nlast"), { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    f.switchVerifier("b");
+    await f.read(bytes, { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    f.switchVerifier("a");
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("approved");
+  });
+  it("requires the automatically omitted page and excludes a cut single line", async () => {
+    const f = verifierFixture();
+    const line = "a".repeat(7000);
+    const bytes = Buffer.from(`${line}\n${line}`);
+    expect(await f.read(bytes)).toMatchObject({ nextOffset: 2 });
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 2 });
+    expect(await f.review(bytes)).toBe("approved");
+    const long = Buffer.from(line.repeat(2));
+    await f.read(long);
+    expect(await f.review(long)).toBe("unread");
   });
 });

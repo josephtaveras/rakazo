@@ -41,6 +41,8 @@ After a successful implementation the parent is prompted to request one independ
 Repeated requests reuse that verifier.
 A fixable verdict lets the parent correct the artifact under existing permissions and request one recheck.
 When a task has a verifier or the caller sets `review_required`, `attach_file` requires a clean completed verdict and a matching digest from that verifier’s file read.
+For text and workbook results, a single verifier run must receive every line of the redacted view of the same file version.
+Pages may overlap or arrive out of order, but a cut line, a sample or an older digest without line coverage is insufficient.
 A subsequent edit requires another review.
 For XLSX files, `read_file` returns stored cell contents, hyperlink targets, formulas and cached values in line ranges.
 It never follows those links automatically.

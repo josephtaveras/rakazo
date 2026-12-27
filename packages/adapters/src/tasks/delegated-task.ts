@@ -65,14 +65,28 @@ export async function delegatedTaskProgress(ctx: TaskContext, lookupOnly = false
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-export async function recordReviewedFile({ deps, run }: TaskContext, bytes: Uint8Array) {
+const lineNumber = z.number().int().positive();
+const coverageSchema = z.object({
+  startLine: lineNumber,
+  endLine: lineNumber,
+  totalLines: lineNumber,
+});
+export type FileCoverage = z.infer<typeof coverageSchema>;
+// Older digest-only events cannot establish how much of the file was shown.
+const inspectionSchema = z.object({ digest: z.string(), coverage: coverageSchema.optional() });
+
+export async function recordReviewedFile(
+  { deps, run }: TaskContext,
+  bytes: Uint8Array,
+  coverage: FileCoverage,
+) {
   await deps.events.append({
     type: "agent.file.inspected",
     spaceId: run.spaceId,
     botId: run.botId,
     threadId: run.threadId,
     runId: run.id,
-    payload: { digest: digest(bytes) },
+    payload: { digest: digest(bytes), coverage },
   });
 }
 
@@ -101,16 +115,23 @@ export async function attachmentReview(ctx: TaskContext, bytes: Uint8Array, requ
       select: { id: true, payload: true },
     });
     const expected = digest(bytes);
-    const read = reads.some(
-      (event) =>
-        readJsonColumn(
-          z.object({ digest: z.string() }),
-          event.payload,
-          { table: "events", column: "payload", id: event.id },
-          "reject",
-        ).digest === expected,
-    );
-    return read ? "approved" : "unread";
+    const pages: FileCoverage[] = [];
+    for (const event of reads) {
+      const { digest, coverage } = readJsonColumn(
+        inspectionSchema,
+        event.payload,
+        { table: "events", column: "payload", id: event.id },
+        "reject",
+      );
+      if (digest === expected && coverage) pages.push(coverage);
+    }
+    pages.sort((a, b) => a.startLine - b.startLine);
+    let through = 0;
+    for (const page of pages) {
+      if (page.totalLines !== pages[0]?.totalLines || page.startLine > through + 1) return "unread";
+      through = Math.max(through, page.endLine);
+    }
+    return through === pages[0]?.totalLines ? "approved" : "unread";
   }
   return required ? "blocked" : "unrestricted";
 }

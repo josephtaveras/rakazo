@@ -514,7 +514,7 @@ export const fileTools: ToolHandlers = {
       args,
       (path, maxBytes) => readStoppedRunFile(ctx, path, maxBytes),
       ctx.computer.modelSeesImages,
-      ctx.verifier ? (bytes) => recordReviewedFile(ctx, bytes) : undefined,
+      ctx.verifier ? (bytes, coverage) => recordReviewedFile(ctx, bytes, coverage) : undefined,
     );
   },
   async write_file(ctx, call) {
