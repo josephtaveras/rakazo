@@ -18,7 +18,7 @@ import {
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
-import { cloudAgentLaunchPrompt, cloudAgentWakePrompt } from "../runs/wakeups/wakes.prompt.js";
+import { cloudAgentWakePrompt } from "../runs/wakeups/wakes.prompt.js";
 import { CloudAgentPermissionDenied } from "./cloud-agent-factory.js";
 import type { CloudAgentDeps } from "./cloud-agent-service.js";
 import { cloudAgentBlock, cloudAgentFor, enqueueCloudAgent } from "./cloud-agent-service.js";
@@ -93,14 +93,7 @@ async function reconcile(deps: CloudAgentDeps, agent: Polled, provider: CloudAge
       if (!marked.count) return;
       const request = cloudAgentLaunchSchema.parse(agent.launchRequest);
       try {
-        const snapshot = await provider.launch(
-          {
-            ...request,
-            prompt: cloudAgentLaunchPrompt(request.prompt),
-            idempotencyKey: agent.id,
-          },
-          context,
-        );
+        const snapshot = await provider.launch({ ...request, idempotencyKey: agent.id }, context);
         await finishPoll(
           deps,
           agent,
@@ -408,23 +401,13 @@ async function finishPoll(
       }
       if (terminal && saved.wakeGeneration < saved.generation) {
         // Provider text is untrusted. Wake with local identity and status only.
-        const task = await tx.task.create({
-          data: {
-            spaceId: agent.spaceId,
-            botId: agent.botId,
-            threadId: agent.threadId,
-            userId: agent.userId,
-            prompt: cloudAgentWakePrompt(agent.id, status),
-            status: "queued",
-          },
-        });
         const run = await tx.run.create({
           data: {
             spaceId: agent.spaceId,
             botId: agent.botId,
             threadId: agent.threadId,
             userId: agent.userId,
-            taskId: task.id,
+            prompt: cloudAgentWakePrompt(agent.id, status),
             status: "queued",
             trigger: "cloud_agent",
             clientNonce: `cloud-agent-wake-run:${agent.id}:${saved.generation}`,

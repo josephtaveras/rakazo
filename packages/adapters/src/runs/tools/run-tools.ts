@@ -29,7 +29,10 @@ import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { personalCalendarTools } from "../../personal-calendar/personal-calendar.tool-definition.js";
 import { calendarTool } from "../../personal-calendar/run-calendar-tool.js";
 import { macAppTool } from "../../personal-calendar/run-mac-app-tool.js";
-import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiative.js";
+import {
+  isPersonalCheckIn,
+  strategicInitiativeToolAllowed,
+} from "../../routines/strategic-initiative.js";
 import { helperReadAllowed, restrictedHelper } from "../../tasks/background-helpers.js";
 import { macAppTools } from "../../tools/builtin.tool-definition.js";
 import { EMAIL_ADDRESS_SETUP } from "../../tools/builtin-memory.tool-definition.js";
@@ -340,7 +343,21 @@ async function dispatchTimedTool(
   ) {
     return refuse(refusal("helper_tool_unavailable", "This helper only has inspection tools."));
   }
-  if (!strategicInitiativeToolAllowed(name, ctx.run)) {
+  if (isPersonalCheckIn(ctx.run)) {
+    if (
+      ctx.privateMemberUserId !== ctx.run.userId ||
+      ctx.bot.userId !== ctx.run.userId ||
+      toolHandler(name) !== connectorTool ||
+      !ctx.tools.connector.has(name)
+    ) {
+      return refuse(
+        refusal(
+          "check_in_unavailable",
+          "Only connected app reads and draft previews are available.",
+        ),
+      );
+    }
+  } else if (!strategicInitiativeToolAllowed(name, ctx.run)) {
     return refuse(
       refusal(
         "daily_check_in_tool_not_allowed",
@@ -356,7 +373,7 @@ async function dispatchTimedTool(
       ),
     );
   }
-  if (ctx.tools.disabled.has(name)) {
+  if (ctx.tools.disabled.has(name) || (name === "browser_run" && ctx.tools.disabled.has("shell"))) {
     return refuse(refusal("tool_disabled", "This tool is disabled for this bot."));
   }
   // Only offered tools reach the model, but a runtime can still emit any name, and a connector

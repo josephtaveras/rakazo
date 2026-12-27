@@ -19,6 +19,7 @@ import type { Prisma } from "@rakazo/db";
 import {
   appendEventInTransaction,
   assertRunCanWriteHistory,
+  businessChatMember,
   changeMessageBlocks,
   createThreadMessageInTransaction,
   loadRunSourceAttachmentMessages,
@@ -44,6 +45,7 @@ import {
   combinedResultPrompt,
   EMPTY_HELPER_REPORT,
   HELPER_MODEL_DECLINED,
+  HELPER_MODEL_OVERRIDE_UNAVAILABLE,
   HELPER_QUEUED,
   helperPrompt,
   resultPrompt,
@@ -241,6 +243,12 @@ export async function startBackgroundHelper(
       error: SUBAGENT_DELEGATION_UNAVAILABLE,
     };
   }
+  if (
+    ctx.source?.nonOwnerMessagingRun &&
+    (input.modelProvider || input.modelId || input.thinkingLevel)
+  ) {
+    return { error: HELPER_MODEL_OVERRIDE_UNAVAILABLE };
+  }
   const parsedRole = HelperRole.safeParse(input.role ?? "general");
   if (!parsedRole.success) return { error: "Unknown helper role" };
   const role = parsedRole.data;
@@ -252,7 +260,8 @@ export async function startBackgroundHelper(
     (role !== (review ? "verifier" : "researcher") ||
       !run.delegatedFromRunId ||
       input.modelProvider ||
-      input.modelId)
+      input.modelId ||
+      input.thinkingLevel)
   )
     return { error: SUBAGENT_DELEGATION_UNAVAILABLE };
   const readOnly = role !== "general" && role !== "implementer";
@@ -411,22 +420,12 @@ export async function startBackgroundHelper(
       },
       select: { id: true },
     });
-    const task = await tx.task.create({
-      data: {
-        spaceId: run.spaceId,
-        botId: bot.id,
-        threadId: helperThread.id,
-        userId: run.userId,
-        prompt: helperPrompt({ ...input, role, previous }),
-        status: "queued",
-      },
-    });
     const helperRun = await tx.run.create({
       data: {
         spaceId: run.spaceId,
         botId: bot.id,
         threadId: helperThread.id,
-        taskId: task.id,
+        prompt: helperPrompt({ ...input, role, previous }),
         userId: run.userId,
         status: "queued",
         trigger: BACKGROUND_HELPER_TRIGGER,
@@ -538,7 +537,7 @@ async function resultBatch(
           leaseFence: 0,
           delegatedFromRunId: { in: siblings.map((s) => s.id) },
         },
-        select: { id: true, taskId: true },
+        select: { id: true },
       })
     : null;
   const entries = [
@@ -601,22 +600,20 @@ async function resultBatch(
   const data = {
     // The next card settlement releases this wait immediately. Keep incomplete
     // batches out of normal dispatch and queue-delay metrics between settlements.
+    prompt,
     wakeAt: ready ? null : new Date(Date.now() + 5 * 60_000),
     delegatedFromRunId: target.id,
     clientNonce:
       (review ? REVIEW_PREFIX : recover ? RECOVERY_PREFIX : "helper-result:") + target.id,
   };
   if (pending) {
-    await tx.task.update({ where: { id: pending.taskId }, data: { prompt } });
     await tx.run.update({ where: { id: pending.id }, data });
     return { wake: pending, ready };
   }
-  const task = await tx.task.create({ data: { ...scope, threadId, prompt, status: "queued" } });
   const wake = await tx.run.create({
     data: {
       ...scope,
       threadId,
-      taskId: task.id,
       status: "queued",
       trigger: HELPER_RESULT_TRIGGER,
       ...data,
@@ -705,6 +702,7 @@ export async function returnHelperOutcome(
           select: {
             groupId: true,
             memberUserId: true,
+            externalConversation: { select: { workspaceId: true, userId: true } },
             group: {
               select: {
                 archivedAt: true,
@@ -866,6 +864,10 @@ export async function returnHelperOutcome(
       {
         groupId: card.thread?.groupId ?? null,
         memberUserId: card.thread?.memberUserId ?? null,
+        appMemberUserId:
+          card.thread?.memberUserId ??
+          businessChatMember(card.thread?.externalConversation) ??
+          null,
       },
       output,
     );
@@ -921,10 +923,10 @@ const SHOWN_KINDS = new Set<MessageBlock["kind"]>([
 async function shownInParentChat(
   tx: Prisma.TransactionClient,
   run: { spaceId: string; botId: string; userId: string },
-  chat: { groupId: string | null; memberUserId: string | null },
+  chat: { groupId: string | null; memberUserId: string | null; appMemberUserId: string | null },
   blocks: MessageBlock[],
 ): Promise<ShownBlock[]> {
-  const { groupId, memberUserId } = chat;
+  const { groupId, memberUserId, appMemberUserId } = chat;
   const kept = blocks.filter((block): block is ShownBlock => SHOWN_KINDS.has(block.kind));
   // Each page keeps only its newest version's card, where that card came.
   const latest = new Map<string, ShownBlock & { kind: "page" }>();
@@ -946,7 +948,7 @@ async function shownInParentChat(
           spaceId: run.spaceId,
           botId: run.botId,
           groupId,
-          memberUserId,
+          memberUserId: appMemberUserId,
           mimeType: MCP_APP_MIME_TYPE,
         },
         select: { id: true },

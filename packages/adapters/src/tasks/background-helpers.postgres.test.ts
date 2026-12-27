@@ -62,23 +62,13 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
       const thread = await system.thread.create({
         data: { spaceId: me.spaceId, userId: me.userId, helperBotId: me.botId },
       });
-      const task = await system.task.create({
-        data: {
-          spaceId: me.spaceId,
-          botId: me.botId,
-          userId: me.userId,
-          threadId: thread.id,
-          prompt: "t",
-          status: "running",
-        },
-      });
       const run = await system.run.create({
         data: {
           spaceId: me.spaceId,
           botId: me.botId,
           userId: me.userId,
           threadId: thread.id,
-          taskId: task.id,
+          prompt: "t",
           status: "running",
           trigger: BACKGROUND_HELPER_TRIGGER,
           sourceMessageId: card.id,
@@ -195,13 +185,13 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
     expect(await ready()).toBe(true);
     const wakes = await system.run.findMany({
       where: { botId: me.botId, trigger: "helper_result" },
-      include: { task: true },
+      omit: { prompt: false },
     });
     expect(wakes).toHaveLength(2);
-    const combined = wakes.find((w) => w.task.prompt.includes(helpers[0]!.run.sourceMessageId!));
+    const combined = wakes.find((w) => w.prompt.includes(helpers[0]!.run.sourceMessageId!));
     for (const h of helpers.slice(0, 8))
-      expect(combined?.task.prompt).toContain(h.run.sourceMessageId!);
-    expect(combined?.task.prompt).not.toContain(helpers[8]!.run.sourceMessageId!);
+      expect(combined?.prompt).toContain(h.run.sourceMessageId!);
+    expect(combined?.prompt).not.toContain(helpers[8]!.run.sourceMessageId!);
   });
 
   it("hands a reply arriving after the last helper turn to that helper's result", async () => {
