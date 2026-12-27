@@ -543,7 +543,7 @@ async function resultBatch(
           leaseFence: 0,
           delegatedFromRunId: { in: siblings.map((s) => s.id) },
         },
-        select: { id: true },
+        select: { id: true, taskId: true },
       })
     : null;
   const entries = [
@@ -613,7 +613,7 @@ async function resultBatch(
       (review ? REVIEW_PREFIX : recover ? RECOVERY_PREFIX : "helper-result:") + target.id,
   };
   if (pending) {
-    await tx.run.update({ where: { id: pending.id }, data });
+    await tx.run.update({ where: { taskId: pending.taskId }, data });
     return { wake: pending, ready };
   }
   const wake = await tx.run.create({
