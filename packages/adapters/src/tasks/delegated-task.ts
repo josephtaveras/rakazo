@@ -66,11 +66,12 @@ export async function delegatedTaskProgress(ctx: TaskContext, lookupOnly = false
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 const lineNumber = z.number().int().positive();
-const coverageSchema = z.object({
+const pageSchema = z.object({
   startLine: lineNumber,
   endLine: lineNumber,
   totalLines: lineNumber,
 });
+const coverageSchema = z.union([pageSchema, z.literal("image")]);
 export type FileCoverage = z.infer<typeof coverageSchema>;
 // Older digest-only events cannot establish how much of the file was shown.
 const inspectionSchema = z.object({ digest: z.string(), coverage: coverageSchema.optional() });
@@ -115,7 +116,7 @@ export async function attachmentReview(ctx: TaskContext, bytes: Uint8Array, requ
       select: { id: true, payload: true },
     });
     const expected = digest(bytes);
-    const pages: FileCoverage[] = [];
+    const pages: z.infer<typeof pageSchema>[] = [];
     for (const event of reads) {
       const { digest, coverage } = readJsonColumn(
         inspectionSchema,
@@ -123,7 +124,9 @@ export async function attachmentReview(ctx: TaskContext, bytes: Uint8Array, requ
         { table: "events", column: "payload", id: event.id },
         "reject",
       );
-      if (digest === expected && coverage) pages.push(coverage);
+      if (digest !== expected || !coverage) continue;
+      if (coverage === "image") return "approved";
+      pages.push(coverage);
     }
     pages.sort((a, b) => a.startLine - b.startLine);
     let through = 0;

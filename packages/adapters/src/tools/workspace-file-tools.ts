@@ -270,7 +270,11 @@ export async function readFileFromTool(
   if (bytes.byteLength > maxBytes) {
     return { error: tooLarge(maxBytes), path: filePath, size: bytes.byteLength };
   }
-  if (isToolImage(bytes)) return imageToolResult(bytes, { path: filePath }, modelSeesImages);
+  if (isToolImage(bytes)) {
+    const result = await imageToolResult(bytes, { path: filePath }, modelSeesImages);
+    if (!("error" in result)) await inspected?.(bytes, "image");
+    return result;
+  }
   let decoded: string;
   try {
     if (filePath.toLowerCase().endsWith(".xlsx")) {

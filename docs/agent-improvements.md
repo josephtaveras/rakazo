@@ -43,6 +43,9 @@ A fixable verdict lets the parent correct the artifact under existing permission
 When a task has a verifier or the caller sets `review_required`, `attach_file` requires a clean completed verdict and a matching digest from that verifier’s file read.
 For text and workbook results, a single verifier run must receive every line of the redacted view of the same file version.
 Pages may overlap or arrive out of order, but a cut line, a sample or an older digest without line coverage is insufficient.
+A successful image preview for a vision model counts as a visual review input tied to the original bytes.
+The preview may be resized or re-encoded and shows only the first frame, so it cannot establish pixel-level fidelity, animation or metadata accuracy.
+Text-only responses and decode errors provide no image evidence.
 A subsequent edit requires another review.
 For XLSX files, `read_file` returns stored cell contents, hyperlink targets, formulas and cached values in line ranges.
 It never follows those links automatically.

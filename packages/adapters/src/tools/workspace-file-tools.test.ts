@@ -1020,6 +1020,24 @@ function verifierFixture() {
 }
 
 describe("attachment evidence from read_file", () => {
+  it("binds only successfully returned vision previews to the original image bytes", async () => {
+    const f = verifierFixture();
+    const png = (background: string) =>
+      sharp({ create: { width: 10, height: 10, channels: 3, background } })
+        .png()
+        .toBuffer();
+    const bytes = await png("#fff");
+    const args = { path: "result.png" };
+    expect(await f.read(bytes, args)).toHaveProperty("error");
+    expect(await f.read(bytes.subarray(0, 16), args, true)).toHaveProperty("error");
+    expect(f.events).toHaveLength(0);
+    expect(await f.review(bytes)).toBe("unread");
+    expect(await f.read(bytes, args, true)).toMatchObject({
+      content: [{ type: "text" }, { type: "image" }],
+    });
+    expect(await f.review(bytes)).toBe("approved");
+    expect(await f.review(await png("#000"))).toBe("unread");
+  });
   it("rejects a one-line sample and legacy digest-only evidence", async () => {
     const f = verifierFixture();
     const bytes = Buffer.from("first\nlast");
