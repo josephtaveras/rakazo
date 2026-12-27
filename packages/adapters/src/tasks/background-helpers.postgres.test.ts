@@ -15,10 +15,13 @@ import {
   runAsSystem,
   storedMessageBlocks,
 } from "@rakazo/db";
+import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { fileTools } from "../runs/tools/run-tools-files.js";
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
 import { storeMcpAppHtml } from "../storage/thread-artifacts.js";
 import { helperBatchReady, returnHelperOutcome } from "./background-helpers.js";
+import { REVIEW_REQUIRED } from "./background-helpers.prompt.js";
 import { attachmentReview, delegatedTaskProgress, recordReviewedFile } from "./delegated-task.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -238,6 +241,122 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
       });
     },
   );
+
+  it("stores only the reviewed bytes after paginated text and vision reads", async () => {
+    const me = await provision("verified-attachment");
+    const h = await helper(me, me.threadId, "verifier");
+    h.run = await system.run.update({
+      where: { id: h.run.id },
+      data: { delegatedFromRunId: randomUUID() },
+    });
+    const png = (background: string) =>
+      sharp({ create: { width: 10, height: 10, channels: 3, background } })
+        .png()
+        .toBuffer();
+    const text = Buffer.from("first\nlast");
+    const image = await png("#fff");
+    const sample = Buffer.from("sample\nmissing");
+    let bytes = text;
+    const context = {
+      spaceId: me.spaceId,
+      userId: me.userId,
+      botId: me.botId,
+      operationId: randomUUID(),
+      traceId: randomUUID(),
+      signal: new AbortController().signal,
+    };
+    const deps = {
+      prisma: db.prisma,
+      artifacts,
+      events: createThreadEvents(db.prisma),
+      sandbox: { readFile: async () => bytes },
+    };
+    const invoke = (
+      run: typeof h.run,
+      name: "read_file" | "attach_file",
+      args: Record<string, unknown>,
+    ) =>
+      fileTools[name]!(
+        {
+          deps,
+          run,
+          runId: run.id,
+          context,
+          bot: { id: me.botId },
+          thread: { id: run.threadId },
+          source: {},
+          secrets: [],
+          verifier: run.id === h.run.id,
+          computer: {
+            mode: "dedicated",
+            stored: { kind: "fake" },
+            lazy: { ready: true },
+            modelSeesImages: true,
+            get: async () => ({}),
+          },
+        } as never,
+        {
+          name,
+          args,
+          executionId: randomUUID(),
+          finish: async (result: unknown) => result,
+        } as never,
+      );
+    await runAsSystem("verified attachment reads", async () => {
+      expect(await invoke(h.run, "read_file", { path: "report.txt", limit: 1 })).toMatchObject({
+        nextOffset: 2,
+      });
+      await invoke(h.run, "read_file", { path: "report.txt", offset: 2 });
+      bytes = sample;
+      await invoke(h.run, "read_file", { path: "sample.txt", limit: 1 });
+      bytes = image;
+      await invoke(h.run, "read_file", { path: "plot.png" });
+    });
+    await finish(
+      h,
+      "completed",
+      JSON.stringify({
+        outcome: "completed",
+        summary: "Checked",
+        evidence: "read",
+        changes: "",
+        blockers: "",
+      }),
+    );
+    const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+    await runAsSystem("verified attachment delivery", async () => {
+      const attach = (path: string) => invoke(run, "attach_file", { path, review_required: true });
+      const count = () => system.artifact.count({ where: { botId: me.botId } });
+      const before = await count();
+      for (const [path, content] of [
+        ["sample.txt", sample],
+        ["report.txt", Buffer.from("edited")],
+        ["plot.png", await png("#000")],
+      ] as const) {
+        bytes = content;
+        expect(await attach(path)).toMatchObject({ error: REVIEW_REQUIRED });
+      }
+      expect(await count()).toBe(before);
+      for (const [path, content] of [
+        ["report.txt", text],
+        ["plot.png", image],
+      ] as const) {
+        bytes = content;
+        const result = await attach(path);
+        expect(result).toMatchObject({ ok: true });
+        const { artifactId } = result as { artifactId: string };
+        const row = await system.artifact.findUniqueOrThrow({ where: { id: artifactId } });
+        expect(Buffer.from(await artifacts.get(row.storageKey, context))).toEqual(content);
+        const messages = await system.message.findMany({
+          where: { runId: run.id, threadId: me.threadId },
+        });
+        expect(messages.flatMap((m) => storedMessageBlocks(m))).toContainEqual(
+          expect.objectContaining({ artifactId }),
+        );
+      }
+      expect(await count()).toBe(before + 2);
+    });
+  });
 
   it("does not accept a general helper as proof of a required audit", async () => {
     const me = await provision("general-check");
