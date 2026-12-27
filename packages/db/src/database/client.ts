@@ -267,7 +267,25 @@ export function withAdapterQuerySuccess<T extends Pick<PrismaPg, "connect">>(
     adapter.startTransaction = async (isolationLevel) => {
       const done = beginDriverCall();
       try {
-        return wrapQueryable(await startTransaction(isolationLevel));
+        const tx = wrapQueryable(await startTransaction(isolationLevel));
+        // Prisma can issue concurrent relation reads, but a transaction owns one pg
+        // connection. Keep release behind all submitted work, even after a failed query.
+        let tail = Promise.resolve();
+        function ordered<A extends unknown[], R>(operation: (...args: A) => Promise<R>) {
+          return (...args: A) => {
+            const result = tail.then(() => operation(...args));
+            tail = result.then(
+              () => undefined,
+              () => undefined,
+            );
+            return result;
+          };
+        }
+        tx.queryRaw = ordered(tx.queryRaw);
+        tx.executeRaw = ordered(tx.executeRaw);
+        tx.commit = ordered(tx.commit.bind(tx));
+        tx.rollback = ordered(tx.rollback.bind(tx));
+        return tx;
       } finally {
         done?.();
       }
