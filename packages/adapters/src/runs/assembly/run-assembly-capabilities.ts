@@ -216,6 +216,7 @@ export async function startTurnModel(
     {
       provider: selectedProvider,
       id: selectedModelId,
+      research: hold.helperRole === "researcher" && !modelChoice.modelProvider,
       credential: selected.credential,
       connectionId: selected.connectionId,
       fixedPersonalConnection: selected.fixedPersonalConnection,

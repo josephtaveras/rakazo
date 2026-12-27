@@ -37,17 +37,19 @@ export function projectReplayedToolResults(
   recovery: ToolResultRecovery,
   budgetBytes: number,
   verbatimMcpServers: AgentRunRequest["verbatimMcpServers"],
+  liveWebBytes = Infinity,
 ): Context {
   const verbatim = verbatimToolResults(context.messages, verbatimMcpServers);
 
   let remaining = budgetBytes;
+  let sawPage = false;
   let first = context.messages.length;
   const messages = [...context.messages];
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]! as Message & { rakazoHistory?: boolean };
     if (
       message.role !== "toolResult" ||
-      !message.rakazoHistory ||
+      (!message.rakazoHistory && message.toolName !== "web_fetch") ||
       message.isError ||
       message.content.length !== 1 ||
       UNSHORTENED_TOOL_RESULTS.has(message.toolName) ||
@@ -57,7 +59,13 @@ export function projectReplayedToolResults(
     const part = message.content[0];
     if (part?.type !== "text") continue;
     const bytes = Buffer.byteLength(part.text, "utf8");
-    if (bytes <= remaining) {
+    if (!message.rakazoHistory) {
+      // Always show the newest page, even when it alone exceeds the working set.
+      const keep = !sawPage || bytes <= liveWebBytes;
+      sawPage = true;
+      liveWebBytes = Math.max(0, liveWebBytes - bytes);
+      if (keep) continue;
+    } else if (bytes <= remaining) {
       remaining -= bytes;
       continue;
     }
@@ -80,4 +88,23 @@ export function projectReplayedToolResults(
   return first === messages.length
     ? context
     : { ...context, messages: withoutThinkingFrom(messages, first) };
+}
+
+export function replayProjection(
+  request: AgentRunRequest,
+  recovery: ToolResultRecovery | undefined,
+) {
+  const budget = Number(process.env.RAKAZO_REPLAYED_TOOL_TEXT_BUDGET_BYTES ?? 0);
+  const limited = Number.isSafeInteger(budget) && budget > 0;
+  const helper = request.usageOperationKind === "subagent";
+  return (prepared: Context) =>
+    recovery && (helper || limited)
+      ? projectReplayedToolResults(
+          prepared,
+          recovery,
+          limited ? budget : Infinity,
+          request.verbatimMcpServers,
+          helper ? 32_768 : Infinity,
+        )
+      : prepared;
 }

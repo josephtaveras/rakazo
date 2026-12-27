@@ -1,4 +1,5 @@
 import type { AdapterContext, WebFetchProvider, WebSearchProvider } from "@rakazo/adapter-kit";
+import { WebProviderBusyError } from "@rakazo/adapter-kit";
 import { imageToolResult } from "../media/tool-result-image.js";
 import { clampMaxChars, clampMaxResults, clampOffset } from "./web-limits.js";
 
@@ -20,6 +21,8 @@ export async function webSearchFromTool(
     );
     return { results };
   } catch (error) {
+    if (error instanceof WebProviderBusyError && error.retryAfterMs !== undefined)
+      return { error: error.message, retryAfterMs: error.retryAfterMs };
     return { error: error instanceof Error ? error.message : String(error) };
   }
 }

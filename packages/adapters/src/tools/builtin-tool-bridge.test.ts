@@ -61,7 +61,6 @@ describe("built-in tool bridge", () => {
       "connect_app",
       "find_tool",
       "list_files",
-      "message_bot",
       "message_user",
       "read_file",
       "read_history",
@@ -101,9 +100,17 @@ describe("built-in tool bridge", () => {
     );
   });
 
-  it("loads settings and scheduling schemas on demand in owner chats", async () => {
+  it("loads settings, teammate and scheduling schemas on demand in owner chats", async () => {
     const { deferred } = partitionTools(ownerChat);
-    for (const name of ["schedule_create", "schedule_list", "update_bot", "update_preferences"]) {
+    for (const name of [
+      "schedule_create",
+      "schedule_list",
+      "update_bot",
+      "update_preferences",
+      "message_bot",
+      "message_group",
+      "stop_subagent",
+    ]) {
       const hit = await find(deferred, { names: [name] });
       expect(hit.tools[0]).toMatchObject({
         name,

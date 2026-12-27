@@ -446,7 +446,14 @@ export function selectBuiltinToolsForRun(options: {
   const tools = withShellScreenTool(routed);
   if (!ownChatRun || options.voiceCall) return tools;
   return tools.map((tool) =>
-    ["schedule_create", "schedule_list", "update_bot", "update_preferences"].includes(tool.name)
+    [
+      "schedule_create",
+      "schedule_list",
+      "update_bot",
+      "update_preferences",
+      "message_bot",
+      "stop_subagent",
+    ].includes(tool.name)
       ? { ...tool, deferred: true }
       : tool,
   );

@@ -32,7 +32,7 @@ export const SILENT_ALLOWED_TOOL_CONTINUATION_PROMPT = automated(
 );
 // Sent once a run has made all the tool calls it may; its next reply is the result it hands back.
 export const WRAP_UP_PROMPT = automated(
-  "You have used all the tool calls this task allows. Do not call more tools. Reply now with your result: what you found or did, and what is still unfinished.",
+  "This task has reached its work limit. Do not call more tools. Reply now with your result: what you found or did, and what is still unfinished.",
 );
 export const WRAP_UP_SKIPPED_TOOL_RESULT =
-  "Not run: this task has used all its tool calls. Reply with your result instead.";
+  "Not run: this task reached its work limit. Reply with your result instead.";

@@ -61,6 +61,8 @@ import {
 } from "./tool-call-budget.prompt.js";
 
 export interface ToolCallBudget {
+  newTokens?: number;
+  wrapping?: boolean;
   count: number;
   exceeded: boolean;
   limit: number;
@@ -91,6 +93,7 @@ export function maxToolCallsPerTurn(env: NodeJS.ProcessEnv = process.env): numbe
 function supportsResultRecovery(tool: ConnectorTool) {
   return (
     !!tool.route ||
+    tool.name === "web_fetch" ||
     tool.name === "read_note" ||
     tool.name === "read_mac_mail" ||
     tool.name === "read_mac_messages"
@@ -411,7 +414,10 @@ function toAgentTool(
             return { content: [], details: { skipped: true }, terminate: true };
           // Checked right before the count goes up, so calls running together cannot all pass.
           const wrapUpAfter = host.request.wrapUpAfterToolCalls;
-          if (wrapUpAfter && host.toolCallBudget.count >= wrapUpAfter)
+          if (
+            host.toolCallBudget.wrapping ||
+            (wrapUpAfter && host.toolCallBudget.count >= wrapUpAfter)
+          )
             return {
               content: [{ type: "text", text: WRAP_UP_SKIPPED_TOOL_RESULT }],
               details: { skipped: true },
@@ -771,7 +777,7 @@ export interface ToolHost {
   steersBudgetWarning?: boolean;
 }
 
-export const WRAP_UP_STOPPED_NOTE = "I stopped here because this task used all its tool calls.";
+export const WRAP_UP_STOPPED_NOTE = "I stopped here because this task reached its work limit.";
 
 export function toolCallBudgetExceededMessage(limit: number) {
   return `I stopped after reaching the limit of ${limit} tool calls in this turn. Send another message to continue.`;
@@ -853,12 +859,13 @@ function pauseForResume(host: ToolHost) {
   host.toolCallBudget.count--;
 }
 
-export function toolCallBudgetFor(runId: string, savedCount = 0): ToolCallBudget {
+export function toolCallBudgetFor(runId: string, savedCount = 0, savedTokens = 0): ToolCallBudget {
   const existing = toolCallBudgetsByRun.get(runId);
   if (existing) {
     existing.inFlight = 0;
     existing.limit = maxToolCallsPerTurn();
     existing.count = Math.max(existing.count, savedCount);
+    existing.newTokens = Math.max(existing.newTokens ?? 0, savedTokens);
     // Response numbers restart with each run, so a resumed turn past its limit gets no new window.
     if (existing.limit > 0 && existing.count > existing.limit)
       existing.refused = TOOL_CALL_BUDGET_MAX_REFUSALS;
@@ -867,6 +874,7 @@ export function toolCallBudgetFor(runId: string, savedCount = 0): ToolCallBudget
   const limit = maxToolCallsPerTurn();
   const budget: ToolCallBudget = {
     count: savedCount,
+    newTokens: savedTokens,
     exceeded: false,
     limit,
     inFlight: 0,

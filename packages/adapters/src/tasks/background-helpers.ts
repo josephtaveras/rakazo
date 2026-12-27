@@ -109,7 +109,11 @@ export function helperReport(role: HelperRole | undefined, text: string): Helper
  * A helper works unattended through one long turn, so nothing else bounds it: no person ends it,
  * and a model with a large window would carry every tool result whole until that window fills.
  */
-export const HELPER_RUN_LIMITS = { contextBudgetTokens: 128_000, wrapUpAfterToolCalls: 60 };
+export const HELPER_RUN_LIMITS = {
+  contextBudgetTokens: 128_000,
+  wrapUpAfterToolCalls: 60,
+  wrapUpAfterTokens: 192_000,
+};
 
 // Stop only settles a card, so it brings no job queue.
 type HelperDeps = Pick<ExecutorDeps, "prisma"> & {
@@ -127,7 +131,7 @@ export function isReviewTurn(run: { trigger: string; clientNonce?: string | null
   );
 }
 
-const READ_PREFIX = "background-helper-read:";
+export const READ_PREFIX = "background-helper-read:";
 const RECOVERY_PREFIX = "helper-result:recover:";
 export function isRecoveryTurn(run: { trigger: string; clientNonce?: string | null }) {
   return (
@@ -137,8 +141,8 @@ export function isRecoveryTurn(run: { trigger: string; clientNonce?: string | nu
 export function helperRunLimits(nonce: string | null) {
   if (!nonce?.startsWith(READ_PREFIX)) return HELPER_RUN_LIMITS;
   if (nonce.startsWith(`${READ_PREFIX}recover:`))
-    return { contextBudgetTokens: 32_000, wrapUpAfterToolCalls: 20 };
-  return { ...HELPER_RUN_LIMITS, contextBudgetTokens: 64_000 };
+    return { contextBudgetTokens: 32_000, wrapUpAfterToolCalls: 20, wrapUpAfterTokens: 48_000 };
+  return { ...HELPER_RUN_LIMITS, contextBudgetTokens: 64_000, wrapUpAfterTokens: 96_000 };
 }
 const READ_TOOLS = new Set([
   "list_files",
@@ -478,6 +482,7 @@ export async function startBackgroundHelper(
       error: backgroundHelperLimitNote(maxParallelSubagents()),
     };
   }
+  ctx.delegated = true;
   if (committed.helperRunId) {
     await deps.events.notify(thread.id, committed.eventSeq);
     await wakeRun(deps.jobs, committed.helperRunId);

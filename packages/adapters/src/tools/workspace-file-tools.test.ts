@@ -83,9 +83,9 @@ async function readFileInChunks(content: string, runSecrets: string[] = []) {
 
 describe("readFileFromTool ranges", () => {
   it("reads actual XLSX bytes, redacts shared strings and distinguishes a stale cache from the formula", async () => {
-    // Minimal four-part OOXML zip with A1 from shared strings, B1=20 and an incorrect cached C1.
+    // OOXML zip with a hyperlink with A1 from shared strings, B1=20 and an incorrect cached C1.
     const bytes = Buffer.from(
-      "UEsDBBQAAAAIACyAll3SSxQFRwAAAFcAAAAPAAAAeGwvd29ya2Jvb2sueG1ssynPL8pOys/PVqjIzckrtiqyVSotyrMqUrKzKc5ITS0phtIKeYm5qbZKwYk5qcVKCkVWmSm2SkWeKYZK+nY2+jCV+jDD7ABQSwMEFAAAAAgALICWXdTErVk/AAAAVwAAABoAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc7MJSs1JLMnMzyvOyCwotrNB5ip4ptgqFXmmGCophCQWpaeW2CqV5xdlF2ekppYU64MpQ72K3BwlfTsbfVRzAFBLAwQUAAAACAAsgJZdPumG6igAAAAsAAAAFAAAAHhsL3NoYXJlZFN0cmluZ3MueG1ssykuLrGzKc60symxKyjKLEssSdUtSk1LLUrNS0610QfK6YMk9UHKAFBLAwQUAAAACAAsgJZdw8FTAlgAAACQAAAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbLMpzy/KLs5ITS2xswFTLokliXY2RfnldjbJCkW2So6GSgoltkrFSnY2ZXYGNvpldjb6yVA5J0OwqBGasDNIOM3OyVDL0MhGPw2sBEmNPthwfSTb9BGOAABQSwECFAMUAAAACAAsgJZd0ksUBUcAAABXAAAADwAAAAAAAAAAAAAAgAEAAAAAeGwvd29ya2Jvb2sueG1sUEsBAhQDFAAAAAgALICWXdTErVk/AAAAVwAAABoAAAAAAAAAAAAAAIABdAAAAHhsL19yZWxzL3dvcmtib29rLnhtbC5yZWxzUEsBAhQDFAAAAAgALICWXT7phuooAAAALAAAABQAAAAAAAAAAAAAAIAB6wAAAHhsL3NoYXJlZFN0cmluZ3MueG1sUEsBAhQDFAAAAAgALICWXcPBUwJYAAAAkAAAABgAAAAAAAAAAAAAAIABRQEAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFBLBQYAAAAABAAEAA0BAADTAQAAAAA=",
+      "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",
       "base64",
     );
     const { sandbox, workspace } = fileWorkspace(bytes, ["private-reference"]);
@@ -96,6 +96,7 @@ describe("readFileFromTool ranges", () => {
     expect(result.content).toContain('"sheet":"Sales"');
     expect(result.content).toContain('"cell":"A1"');
     expect(result.content).not.toContain("private-reference");
+    expect(result.content).toContain('"hyperlink":"https://example.test/prices"');
     expect(result.content).toContain('"formula":"B1*12","cached":"220"');
     const bad = fileWorkspace(bytes.slice(0, 100));
     expect(await readFileFromTool(bad.sandbox, bad.workspace, { path: "bad.xlsx" })).toHaveProperty(

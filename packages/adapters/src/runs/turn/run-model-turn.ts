@@ -5,6 +5,7 @@ import { isModelImageBlock, modelRoleConnectionId } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   containsMeetingTranscript,
+  HELPER_RESULT_TRIGGER,
   isAppConnectionFollowUp,
   isOwnerStartedRun,
   redactSecrets,
@@ -34,6 +35,7 @@ import {
   startBackgroundHelper,
 } from "../../tasks/background-helpers.js";
 import { RESEARCH_RECOVERY_TASK } from "../../tasks/background-helpers.prompt.js";
+import { delegatedTaskProgress } from "../../tasks/delegated-task.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { promptVersion } from "../assembly/prompt-version.js";
 import { snapshotReply } from "../assembly/reply-snapshot.js";
@@ -149,6 +151,7 @@ export async function runModelTurn(
     // pass. Admission rechecks the user turn under lock and deduplicates a replay.
     if (
       isRecoveryTurn(ctx.run) &&
+      (await delegatedTaskProgress(ctx)) !== "wrap" &&
       ctx.tools.builtins.some((tool) => tool.name === "run_subagent") &&
       !(await interruptedByShutdown())
     ) {
@@ -337,6 +340,13 @@ function modelTurnRequest(
     // Keep an explicit executor override, but let the runtime select
     // cache-aware context for connections declaring a cache window.
     contextStrategy: deps.contextStrategy,
+    delegatedTaskProgress: async (lookupOnly) =>
+      ctx.delegated ||
+      run.trigger === BACKGROUND_HELPER_TRIGGER ||
+      run.trigger === HELPER_RESULT_TRIGGER ||
+      turnCheckpoint
+        ? delegatedTaskProgress(ctx, lookupOnly)
+        : undefined,
     ...(run.trigger === BACKGROUND_HELPER_TRIGGER ? helperRunLimits(run.clientNonce) : {}),
     ...(isPersonalCheckIn(run) ? { contextBudgetTokens: 32000, wrapUpAfterToolCalls: 6 } : {}),
     recentRoutineHistory: turn.records.historyReach === "recent",

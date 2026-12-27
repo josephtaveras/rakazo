@@ -61,6 +61,8 @@ import { hostedMediaPrice } from "../../media/media-usage.js";
 import { MEDIA_REFUSALS } from "../../media/media-usage.prompt.js";
 import { mediaDelivery, scheduleMediaPoll } from "../../media/media-video-poll.js";
 import { attachWorkspaceFileToThread } from "../../storage/thread-artifacts.js";
+import { REVIEW_REQUIRED } from "../../tasks/background-helpers.prompt.js";
+import { attachmentReview, recordReviewedFile } from "../../tasks/delegated-task.js";
 import type { RunWorkspace } from "../../tools/workspace-file-tools.js";
 import {
   listFilesFromTool,
@@ -512,6 +514,7 @@ export const fileTools: ToolHandlers = {
       args,
       (path, maxBytes) => readStoppedRunFile(ctx, path, maxBytes),
       ctx.computer.modelSeesImages,
+      ctx.verifier ? (bytes) => recordReviewedFile(ctx, bytes) : undefined,
     );
   },
   async write_file(ctx, call) {
@@ -647,6 +650,8 @@ export const fileTools: ToolHandlers = {
         bytes = read.bytes;
         shown = attachedText(filePath, bytes, ctx.secrets);
       }
+      const review = await attachmentReview(ctx, bytes, call.args.review_required === true);
+      if (review === "blocked" || review === "unread") return fail(REVIEW_REQUIRED);
       // Background runs post no message (publishMessage drops attachment blocks).
       const background = isBackgroundRunTrigger(run.trigger);
       const lease = runLeaseFor(deps, run.id);

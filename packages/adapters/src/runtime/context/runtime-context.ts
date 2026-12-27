@@ -34,6 +34,8 @@ import {
   providerContextPrefix,
   selectContext,
 } from "./context-selection.js";
+import type { OriginalMetadata } from "./history-boundaries.js";
+import { historyAnchor, storedMessagesStart } from "./history-boundaries.js";
 import { CONVERSATION_START } from "./history-replay.prompt.js";
 import {
   UNSHORTENED_TOOL_RESULTS,
@@ -101,19 +103,6 @@ const messageHash = (message: Message) =>
   createHash("sha256")
     .update(JSON.stringify(providerContextPrefix("", [], [message])))
     .digest("hex");
-/**
- * Where kept history may start: about one stored person's message in four, picked by its id, so
- * every request picks the same ones and the start moves only every few exchanges.
- */
-function historyAnchor(message: ContextMessage): boolean {
-  const id = (message as ContextMessage & OriginalMetadata).rakazoMessageId;
-  return (
-    message.role === "user" &&
-    typeof id === "string" &&
-    createHash("sha256").update(id).digest()[0]! % 4 === 0
-  );
-}
-
 /** Short earlier history is kept whole, instead of snapshots, when it fits this many tokens. */
 const SHORT_HISTORY_MAX_TOKENS = 16_384;
 const CHAT_HISTORY_MAX_TOKENS = 8192;
@@ -157,27 +146,6 @@ interface SentTranscript {
   /** Size of the transcript at the last rebuild, and calls appended to it since. */
   rebuiltTokens: number;
   appends: number;
-}
-interface OriginalMetadata {
-  rakazoHistory?: boolean;
-  rakazoMessageId?: string;
-  rakazoCreatedAt?: string;
-}
-/**
- * Where the last `count` stored messages start. A reply replayed with its tool calls is several
- * messages sharing one id, and a window that starts inside it would orphan a tool result.
- */
-function storedMessagesStart(messages: Message[], count: number): number {
-  const id = (message: Message | undefined) =>
-    (message as (Message & OriginalMetadata) | undefined)?.rakazoMessageId;
-  let seen = 0;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const current = id(messages[index]);
-    if (current && current === id(messages[index - 1])) continue;
-    seen += 1;
-    if (seen === count) return index;
-  }
-  return 0;
 }
 export interface RuntimeContextDecision {
   strategy: AgentRunRequest["contextStrategy"];

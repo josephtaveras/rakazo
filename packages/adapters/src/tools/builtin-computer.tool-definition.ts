@@ -27,6 +27,11 @@ const attachFileTool = {
     type: "object",
     properties: {
       path: { type: "string" },
+      review_required: {
+        type: "boolean",
+        description:
+          "Set true whenever the user requires independent verification before delivery, including when a reviewer was unavailable.",
+      },
       name: { type: "string" },
       description: { type: "string" },
     },

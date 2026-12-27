@@ -203,9 +203,15 @@ export async function createRunContext(
   };
 
   const ctx: RunContext = {
+    verifier: hold.helperRole === "verifier",
     deps,
     providers: {
-      web,
+      web:
+        run.trigger === "user"
+          ? services.researchWeb(run.id)
+          : hold.helperRole === "researcher" && run.delegatedFromRunId
+            ? services.researchWeb(run.delegatedFromRunId)
+            : web,
       mediaGeneration,
       media: parts.media,
       paidServices,

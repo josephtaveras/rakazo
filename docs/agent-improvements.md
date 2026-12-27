@@ -10,22 +10,40 @@ The optional `role` on `run_subagent` defaults to `general`.
 The `researcher`, `planner` and `verifier` roles use a restricted set of inspection tools without connector access.
 An `implementer` can make changes under existing approvals.
 Roles do not select a provider or bypass model sharing consent.
+For an unpinned researcher using automatic settings, Rakazo can use low reasoning effort and promote the provider's review model if it is already an approved main backup on the same account.
+The original model then becomes the first fallback.
+Explicit model and effort choices take precedence.
+
+The parent and researchers on one executor can share identical authorized web reads for up to 60 seconds within the same task, space, user and bot.
+Verifiers read independently.
+A recovering search provider gets one probe while concurrent searches try other providers.
 
 Specialists return `outcome`, `summary`, `evidence`, `changes`, `caveats` and `blockers`.
 Use `completed_with_caveats` for nonessential uncertainty, `completed` for a clean result, `requires_work` for a fixable failure and `blocked` for missing access.
 Helpers dispatched by the same turn share a pending result turn.
-Pi pauses after a batch consisting only of two or more successful helper assignments, including queued assignments.
-Set `wait_for_results` to true for a single assignment that should pause, or false on any assignment to keep dispatching or doing independent work.
+Pi pauses after a batch consisting only of successful helper assignments when there are multiple assignments or a single researcher, planner or verifier.
+Set `wait_for_results` to true to pause for other single helpers or false to continue dispatching.
+For a batch of restricted helpers, the parent also yields when it switches from dispatching to web or catalog lookups.
+Once all helpers settle and a synthesis turn is queued, the parent yields after its current tool batch unless it has steering or pending work.
 A mixed or failed batch leaves the parent active, as does a new steering message.
 The executor waits for dispatch and card settlement before leasing it, including after a restart.
 The model still controls the content of its answer and can create multiple artifacts during one turn.
 A researcher may set `retryable` to true for a specific missing fact with another viable source.
 One recovery pass per batch has a 20-call wrap-up threshold compared with 60 normally.
+Pi also requests a final answer after 192,000 new tokens for general or implementation work, 96,000 for restricted helpers and 48,000 for restricted recovery.
+These thresholds apply per helper after tool batches and count uncached input, cache writes and output.
+Cached reads do not count and the final answer can exceed the threshold.
+A shared soft threshold of 256,000 new tokens includes recorded parent, helper and synthesis usage.
+Concurrent calls can overshoot the threshold.
+Helpers retain the latest fetched page and can retrieve older pages beyond the 32 KiB working set with `read_tool_result`.
 A newer user message, pinned helper model or disabled delegation prevents automatic recovery.
 After a successful implementation the parent is prompted to request one independent verifier.
 Repeated requests reuse that verifier.
 A fixable verdict lets the parent correct the artifact under existing permissions and request one recheck.
-For XLSX files, `read_file` returns stored cell contents, formulas and cached values in line ranges.
+When a task has a verifier or the caller sets `review_required`, `attach_file` requires a clean completed verdict and a matching digest from that verifier’s file read.
+A subsequent edit requires another review.
+For XLSX files, `read_file` returns stored cell contents, hyperlink targets, formulas and cached values in line ranges.
+It never follows those links automatically.
 The reader does not run formulas, macros or links, interpret number formats or establish whether the cache is current.
 If an artifact is inaccessible, report the gap.
 A missing verdict or a success verdict without evidence counts as blocked.
@@ -83,7 +101,7 @@ Run the `memory-prospect-format` evaluation with a configured model to check whe
 
 ## Chat context
 
-In ordinary owner chats, use `find_tool` and `use_tool` to access scheduling and settings tools on demand.
+In ordinary owner chats, use `find_tool` and `use_tool` to access scheduling, settings, bot messaging, handoff and helper stop tools on demand.
 Voice calls retain their direct tools.
 For user turns with both history tools and addressable messages, Pi can replace older messages with a navigation index when history exceeds the smaller of 8,192 estimated tokens and a quarter of the available input budget.
 Explicit strategy settings, declared cache windows and checkpoint recovery retain their own policies.

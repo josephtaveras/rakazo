@@ -208,6 +208,9 @@ export interface AgentRunRequest {
   memoryPromptTokens?: number;
   /** Tool calls after which the run is told to finish with what it has; later calls are refused. */
   wrapUpAfterToolCalls?: number;
+  /** Ask for a final answer after this much new input, cache writes and output across tool steps. */
+  wrapUpAfterTokens?: number;
+  delegatedTaskProgress?: (lookupOnly: boolean) => Promise<"handoff" | "wrap" | undefined>;
   /**
    * MCP servers that must return tool results whole. Direct tools match `slugs`
    * (`mcp__<slug>__<tool>`); catalog calls match `ids` (`<server id>:<tool>`).

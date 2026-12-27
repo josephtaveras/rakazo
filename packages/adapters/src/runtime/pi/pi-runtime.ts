@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
-import { getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai";
 import type {
   AdapterContext,
   AgentRunRequest,
@@ -24,16 +22,10 @@ import { CUT_REPLY_CONTINUATION_PROMPT } from "../../runs/assembly/continuation.
 import { uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint, TurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { restoreTurnCheckpoint, serializeTurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
-import {
-  ContextBudgetError,
-  estimateContextTokens,
-  estimateTextTokens,
-  providerContextPrefix,
-} from "../context/context-selection.js";
-import { projectReplayedToolResults } from "../context/replayed-tool-results.js";
+import { ContextBudgetError } from "../context/context-selection.js";
+import { replayProjection } from "../context/replayed-tool-results.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { createRuntimeContextPolicy, withLeadingUser } from "../context/runtime-context.js";
-import { turnHistorySignals } from "../context/turn-cache.js";
 import type { RejectedProviderRequest } from "../provider-request-shape.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
 import { withoutThinkingFrom } from "../thinking-signatures.js";
@@ -78,10 +70,10 @@ import {
   releaseToolCallBudget,
   toolCallBudgetFor,
 } from "./tools/pi-runtime-tools.js";
-import { turnBudget } from "./tools/turn-budget.js";
+import { handsOffBatch, isLookupBatch, turnBudget } from "./tools/turn-budget.js";
 import type { Upstream } from "./usage/pi-cache-observation.js";
-import { cacheObservation } from "./usage/pi-cache-observation.js";
 import { effectivePiCacheRetention } from "./usage/pi-cache-retention.js";
+import { logContextUsage } from "./usage/pi-context-usage.js";
 import { withPiTelemetry } from "./usage/pi-telemetry.js";
 import { observedPiStream } from "./usage/pi-usage.js";
 
@@ -107,29 +99,6 @@ export interface PiAgentRuntimeOptions {
       usage: AgentUsage;
     },
   ) => void;
-}
-
-// Pi completes all siblings before finishTurn. A mixed or failed batch still needs the parent.
-function handsOffBatch(turn: AgentTurnContext) {
-  if (!turn.toolResults.length || turn.message?.role !== "assistant") return false;
-  const calls = turn.message.content.filter((part) => part.type === "toolCall");
-  return (
-    calls.length === turn.toolResults.length &&
-    calls.every((call) => call.name === "run_subagent") &&
-    (calls.length > 1 || calls[0]?.arguments.wait_for_results === true) &&
-    !calls.some((call) => call.arguments.wait_for_results === false) &&
-    turn.toolResults.every((result) => {
-      const details = result.details as { ok?: unknown; id?: unknown; error?: unknown } | undefined;
-      return (
-        result.toolName === "run_subagent" &&
-        !result.isError &&
-        details?.ok === true &&
-        typeof details.id === "string" &&
-        details.id.length > 0 &&
-        details.error == null
-      );
-    })
-  );
 }
 
 export class PiAgentRuntime implements AgentRuntime {
@@ -278,6 +247,7 @@ export class PiAgentRuntime implements AgentRuntime {
         trackedBudget = toolCallBudgetFor(
           request.runId,
           typeof saved?.toolCallCount === "number" ? saved.toolCallCount : 0,
+          typeof saved?.newTokens === "number" ? saved.newTokens : 0,
         );
         const initialModelTarget: RuntimeModelTarget = {
           media: request.loadTurnMedia && turnMedia(request.loadTurnMedia, model, request.model),
@@ -360,18 +330,8 @@ export class PiAgentRuntime implements AgentRuntime {
             toolResultRecoveryNotice: host.toolResultRecovery?.notice,
           });
         let contextPolicy = contextPolicyFor(host.activeModel, saved?.cacheProof);
-        const replayBudget = Number(process.env.RAKAZO_REPLAYED_TOOL_TEXT_BUDGET_BYTES ?? 0);
-        const wireContext = (prepared: Context) =>
-          withLeadingUser(
-            host.toolResultRecovery && Number.isSafeInteger(replayBudget) && replayBudget > 0
-              ? projectReplayedToolResults(
-                  prepared,
-                  host.toolResultRecovery,
-                  replayBudget,
-                  request.verbatimMcpServers,
-                )
-              : prepared,
-          );
+        const project = replayProjection(request, host.toolResultRecovery);
+        const wireContext = (prepared: Context) => withLeadingUser(project(prepared));
         let sentContext: { context: Context; sourceLength: number } | undefined;
         const prepareContext = (
           ctx: Context,
@@ -403,64 +363,17 @@ export class PiAgentRuntime implements AgentRuntime {
             : request.staticInstructionsLength,
           onUsage: (usage: AgentUsage, upstream?: Upstream) => {
             contextPolicy.onUsage(usage, upstream);
+            budget.recordUsage(usage);
             const decision = contextPolicy.getDecision();
-            if (decision && sentContext) {
-              const { messages } = normalizeContext(sentContext.context);
-              const tools = getCurrentTools(messages);
-              const history = [];
-              const results = [];
-              for (const message of messages) {
-                if ("rakazoHistory" in message && message.rakazoHistory) history.push(message);
-                else if (message.role === "toolResult") results.push(message);
-              }
-              const estimateMessages = (items: Context["messages"]) =>
-                items.length
-                  ? estimateContextTokens(
-                      providerContextPrefix("", [], items).messages,
-                      estimatePiImageTokens,
-                    )
-                  : 0;
-              getLogger().info("model.context_usage", {
-                runId: request.runId,
-                strategy: decision.strategy,
-                operation: request.usageOperationKind ?? "answer",
-                estimates: {
-                  total: decision.estimatedInputTokens,
-                  instructions: estimateTextTokens(getCurrentSystemPrompt(messages)),
-                  schemas: tools?.length ? estimateContextTokens(tools) : 0,
-                  history: estimateMessages(history),
-                  toolResults: estimateMessages(results),
-                  memoryInPrompt: request.memoryPromptTokens ?? 0,
-                },
-                measured: {
-                  uncached: usage.inputTokens,
-                  read: usage.cacheReadTokens,
-                  write: usage.cacheWriteTokens,
-                  generated: usage.outputTokens,
-                },
-              });
-            }
-            if (decision?.turnReuse) {
-              const { previousInputTokens, previousUpstream, ...diagnostic } = decision.turnReuse;
-              getLogger().info("model.turn_cache", {
-                ...diagnostic,
-                userTriggered: request.userTriggered,
-                operation: request.usageOperationKind ?? "answer",
-                api: activeStreamTarget.model.api,
-                strategy: decision.strategy,
-                ...turnHistorySignals(request.history),
-                droppedMessages: decision.droppedMessages,
-                truncatedToolResults: decision.truncatedToolResults,
-                // Log numeric buckets together. Keys containing "token" are secret-redacted.
-                ...cacheObservation(
-                  activeStreamTarget.model,
-                  usage,
-                  previousInputTokens,
-                  previousUpstream,
-                  upstream,
-                ),
-              });
-            }
+            if (decision)
+              logContextUsage(
+                request,
+                decision,
+                sentContext?.context,
+                activeStreamTarget.model,
+                usage,
+                upstream,
+              );
             if (decision)
               this.onContextDecision?.({
                 ...decision,
@@ -476,7 +389,11 @@ export class PiAgentRuntime implements AgentRuntime {
         const hasBackups = Boolean(request.fallbackModels?.length);
         let agent: Agent;
         let activeStreamTarget = host.activeModel;
-        const budget = turnBudget(host.toolCallBudget, request.wrapUpAfterToolCalls);
+        const budget = turnBudget(
+          host.toolCallBudget,
+          request.wrapUpAfterToolCalls,
+          request.wrapUpAfterTokens,
+        );
         let fallbackState: FallbackStreamState = {
           request,
           getActive: () => activeStreamTarget,
@@ -782,13 +699,18 @@ export class PiAgentRuntime implements AgentRuntime {
             ) {
               return { action: "end" };
             }
+            const handoff = handsOffBatch(turn);
+            const progress =
+              !handoff && turn.toolResults.length && !signal.aborted
+                ? await request.delegatedTaskProgress?.(isLookupBatch(turn))
+                : undefined;
             if (
               !signal.aborted &&
               !turnSignal?.aborted &&
               !finishedShells &&
               !host.pendingShells.length &&
               !output.joiningReply &&
-              handsOffBatch(turn) &&
+              (handoff || progress === "handoff") &&
               !agent.hasQueuedMessages()
             ) {
               const steering = await prepared.claimSteering();
@@ -800,7 +722,7 @@ export class PiAgentRuntime implements AgentRuntime {
               }
             }
             if (turn.toolResults.length > 0 && !signal.aborted) {
-              const next = budget.afterTools();
+              const next = budget.afterTools(progress === "wrap");
               if (next?.action === "end") return next;
               if (next) agent.steer({ role: "user", content: next.content, timestamp: Date.now() });
             }
@@ -870,6 +792,7 @@ export class PiAgentRuntime implements AgentRuntime {
             tools,
             pendingToolCallId,
             toolCallCount: host.toolCallBudget.count,
+            newTokens: host.toolCallBudget.newTokens,
             computerMode,
             backupModel: backup,
             mainModelConfig: mode === "main" ? activeStreamTarget.config : mainTarget.config,
