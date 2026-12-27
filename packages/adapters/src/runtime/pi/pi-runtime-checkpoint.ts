@@ -84,6 +84,7 @@ export function buildTurnCheckpoint(input: {
   tools: readonly AgentTool[];
   pendingToolCallId: string;
   toolCallCount: number;
+  newTokens?: number;
   computerMode?: ComputerModeCheckpoint;
   backupModel?: TurnModelSelection;
   mainModelConfig: AgentRunModel;
@@ -162,6 +163,7 @@ export function buildTurnCheckpoint(input: {
     systemPrompt: input.systemPrompt,
     pendingToolCallId,
     ...(toolCallCount > 0 && { toolCallCount }),
+    ...(input.newTokens && { newTokens: input.newTokens }),
     executionMode: sequential ? ("sequential" as const) : ("parallel" as const),
     messages: messages as Message[],
     historyMessageIds: [...input.representedHistoryIds],

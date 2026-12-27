@@ -197,6 +197,8 @@ it.each([
   "automatic",
   "single",
   "single wait",
+  "verifier",
+  "research",
   "conflicting",
 ])("hands off only a complete, accepted delegation batch: %s", async (scenario) => {
   const helper = (id: string, wait?: boolean): ScriptedCall => ({
@@ -206,6 +208,8 @@ it.each([
     arguments: {
       name: id,
       task: "Check evidence",
+      role:
+        scenario === "verifier" ? "verifier" : scenario === "research" ? "researcher" : "general",
       ...(wait === undefined ? {} : { wait_for_results: wait }),
     },
   });
@@ -221,7 +225,10 @@ it.each([
           "first",
           scenario === "single wait" ? true : scenario === "conflicting" ? false : undefined,
         ),
-        ...(scenario === "single" || scenario === "single wait"
+        ...(scenario === "single" ||
+        scenario === "single wait" ||
+        scenario === "verifier" ||
+        scenario === "research"
           ? []
           : [helper("last", scenario === "automatic" ? undefined : scenario !== "keep working")]),
         ...(scenario === "mixed"
@@ -256,7 +263,9 @@ it.each([
       },
     }),
   );
-  const wait = ["accepted", "queued", "automatic", "single wait"].includes(scenario);
+  const wait = ["accepted", "queued", "automatic", "single wait", "verifier", "research"].includes(
+    scenario,
+  );
   expect(providerState.stream).toHaveBeenCalledTimes(wait ? 1 : 2);
   expect(events.at(-1)).toEqual(
     wait ? { type: "done", waitingForHelpers: true } : { type: "done", text: "continued" },

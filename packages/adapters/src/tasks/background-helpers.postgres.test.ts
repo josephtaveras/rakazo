@@ -9,6 +9,7 @@ import { BACKGROUND_HELPER_TRIGGER } from "@rakazo/core";
 import {
   asSystem,
   createDb,
+  createThreadEvents,
   createThreadMessage,
   provisionMessagingIdentity,
   runAsSystem,
@@ -18,6 +19,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
 import { storeMcpAppHtml } from "../storage/thread-artifacts.js";
 import { helperBatchReady, returnHelperOutcome } from "./background-helpers.js";
+import { attachmentReview, delegatedTaskProgress, recordReviewedFile } from "./delegated-task.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
@@ -48,7 +50,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   type Identity = Awaited<ReturnType<typeof provision>>;
 
   /** A helper the bot started from `parentThreadId`, its card there and its own thread. */
-  async function helper(me: Identity, parentThreadId: string) {
+  async function helper(me: Identity, parentThreadId: string, role?: "verifier") {
     bots.add(me.botId);
     return runAsSystem("helper widgets fixture", async () => {
       const card = await createThreadMessage(db.prisma, {
@@ -56,7 +58,14 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
         botId: me.botId,
         role: "bot",
         blocks: [
-          { kind: "subagent", agentId: randomUUID(), name: "scout", task: "t", status: "running" },
+          {
+            kind: "subagent",
+            role,
+            agentId: randomUUID(),
+            name: "scout",
+            task: "t",
+            status: "running",
+          },
         ],
       });
       const thread = await system.thread.create({
@@ -103,6 +112,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   async function finish(
     h: Awaited<ReturnType<typeof helper>>,
     status: "completed" | "stopped" = "completed",
+    text = "done",
   ) {
     return runAsSystem("helper widgets fixture", async () => {
       await system.run.update({
@@ -112,7 +122,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
       await returnHelperOutcome(
         { prisma: db.prisma, events: { notify: vi.fn(async () => undefined) } } as never,
         { ...h.run, sourceMessageId: h.run.sourceMessageId },
-        { status, text: "done" },
+        { status, text },
       );
       const wake = await system.run.findFirst({ where: { delegatedFromRunId: h.run.id } });
       if (!wake) return null;
@@ -168,6 +178,89 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
     items: [{ title: "Kettle", images: ["https://images.example.test/kettle.png"] }],
   };
   const chart: MessageBlock = { kind: "chart", name: "Results", spec: {}, data: [] };
+
+  it.each(["blocked", "completed", "completed_with_caveats"])(
+    "binds %s review to the exact inspected file and originating task",
+    async (outcome) => {
+      const me = await provision("review");
+      const h = await helper(me, me.threadId, "verifier");
+      const root = randomUUID();
+      h.run = await system.run.update({
+        where: { id: h.run.id },
+        data: { delegatedFromRunId: root, clientNonce: `background-helper-read:${root}` },
+      });
+      const deps = { prisma: db.prisma, events: createThreadEvents(db.prisma) };
+      const bytes = Buffer.from("version one");
+      const parent = {
+        deps,
+        run: { ...h.run, id: root, trigger: "user", delegatedFromRunId: null },
+      } as never;
+      await runAsSystem("review fixture", async () => {
+        expect(await attachmentReview(parent, bytes)).toBe("blocked");
+        expect(await delegatedTaskProgress(parent, true)).toBe("handoff");
+        expect(await delegatedTaskProgress(parent, false)).toBeUndefined();
+        await recordReviewedFile({ deps, run: h.run } as never, bytes);
+      });
+      await finish(
+        h,
+        "completed",
+        JSON.stringify({
+          outcome,
+          summary: "review",
+          evidence: "read file",
+          changes: "",
+          blockers: "",
+        }),
+      );
+      const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+      await runAsSystem("review fixture", async () => {
+        const ctx = { deps, run } as never;
+        expect(await attachmentReview(ctx, bytes)).toBe(
+          outcome === "completed" ? "approved" : "blocked",
+        );
+        expect(await attachmentReview(ctx, Buffer.from("edited"))).not.toBe("approved");
+        expect(await delegatedTaskProgress(parent)).toBe("handoff");
+        const usage = {
+          spaceId: me.spaceId,
+          userId: me.userId,
+          botId: me.botId,
+          provider: "fixture",
+          model: "fixture",
+        };
+        await system.usageRecord.create({
+          data: { ...usage, runId: root, inputTokens: 150000, cacheReadTokens: 600000 },
+        });
+        expect(await delegatedTaskProgress(ctx)).toBeUndefined();
+        await system.usageRecord.create({
+          data: {
+            ...usage,
+            runId: h.run.id,
+            inputTokens: 100000,
+            outputTokens: 5000,
+            cacheWriteTokens: 1000,
+          },
+        });
+        expect(await delegatedTaskProgress(ctx)).toBe("wrap");
+      });
+    },
+  );
+
+  it("does not accept a general helper as proof of a required audit", async () => {
+    const me = await provision("general-check");
+    const h = await helper(me, me.threadId);
+    const root = randomUUID();
+    h.run = await system.run.update({
+      where: { id: h.run.id },
+      data: { delegatedFromRunId: root },
+    });
+    await finish(h);
+    const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+    const ctx = { deps: { prisma: db.prisma }, run } as never;
+    await runAsSystem("review fixture", async () => {
+      expect(await attachmentReview(ctx, Buffer.from("draft"), true)).toBe("blocked");
+      expect(await attachmentReview(ctx, Buffer.from("draft"))).toBe("unrestricted");
+    });
+  });
 
   it("gathers concurrent sibling results into one synthesis without mixing user turns", async () => {
     const me = await provision("one-synthesis");

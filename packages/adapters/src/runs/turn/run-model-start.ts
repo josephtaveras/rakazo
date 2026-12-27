@@ -8,6 +8,7 @@ import { getLogger } from "@rakazo/logging";
 import { HostedModelCreditsRequiredError } from "../../models/credits/model-credit-observer.js";
 import type { SavedDeploymentModel } from "../../models/deployment-model.js";
 import { withoutDeclinedModels } from "../../models/model-ai-recipient.js";
+import { modelProviderDefinition } from "../../models/model-provider-registry.js";
 import type { DeploymentModelDefaults } from "../../models/model-roles.js";
 import {
   effectiveModelRole,
@@ -80,7 +81,35 @@ export function runModelBackups(
     }
     return undefined;
   };
-  return { load, unavailable, startOnBackup };
+  // A research turn may promote only an already consented, same-account small model.
+  // Put the original model first in line if the smaller one cannot run.
+  async function researchRoute(primary: ModelRoleChoice) {
+    if (
+      run.modelPinned ||
+      scripted ||
+      fixedPrimaryConnection ||
+      !primary.credentialId ||
+      primary.creditOfferingId ||
+      primary.thinkingLevel
+    )
+      return;
+    const small = modelProviderDefinition(primary.provider)?.reviewModel;
+    if (small && small !== primary.modelId) {
+      const choices = await load();
+      const match = choices.find(
+        (choice) =>
+          choice.provider === primary.provider &&
+          choice.modelId === small &&
+          modelRoleConnectionId(choice) === primary.credentialId,
+      );
+      if (match) {
+        backupChoices = Promise.resolve([primary, ...choices.filter((choice) => choice !== match)]);
+        return { id: match.modelId, thinkingLevel: match.thinkingLevel ?? ("low" as const) };
+      }
+    }
+    return { id: primary.modelId, thinkingLevel: "low" as const };
+  }
+  return { load, unavailable, startOnBackup, researchRoute };
 }
 
 /**
@@ -90,7 +119,8 @@ export function runModelBackups(
 export async function startRunModel(
   deps: ExecutorDeps,
   run: { userId: string; spaceId: string },
-  selected: {
+  choice: {
+    research?: boolean;
     provider: string | null | undefined;
     id: string | null | undefined;
     credential: Awaited<ReturnType<typeof resolveConnectedModelKey>>["credential"];
@@ -104,6 +134,21 @@ export async function startRunModel(
   registerSecrets: (values: string[]) => void,
 ) {
   const pinned = restored?.main;
+  const route =
+    choice.research &&
+    !pinned &&
+    choice.provider &&
+    choice.id &&
+    choice.credential &&
+    (!choice.connectionId || choice.connectionId === choice.credential.id)
+      ? await backups.researchRoute({
+          provider: choice.provider,
+          modelId: choice.id,
+          credentialId: choice.credential.id,
+          thinkingLevel: choice.thinkingLevel,
+        })
+      : undefined;
+  const selected = route ? { ...choice, ...route } : choice;
   const modelAccessDenied = async () =>
     (await modelCreditBillingEnabled(deps)) && !(await memberHasModelAccess(deps.prisma, run));
   let start: Awaited<ReturnType<typeof backups.startOnBackup>>;

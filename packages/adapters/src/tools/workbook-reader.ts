@@ -8,7 +8,7 @@ const parser = new XMLParser({
   removeNSPrefix: true,
   parseTagValue: false,
   trimValues: false,
-  isArray: (name) => ["Relationship", "sheet", "row", "c", "si", "r"].includes(name),
+  isArray: (name) => ["Relationship", "sheet", "row", "c", "si", "r", "hyperlink"].includes(name),
 });
 const text = z.union([
   z.string(),
@@ -26,6 +26,17 @@ const cell = z.object({
 });
 const rows = z.object({
   worksheet: z.object({
+    hyperlinks: z
+      .object({
+        hyperlink: z.array(
+          z.object({
+            "@_ref": z.string(),
+            "@_id": z.string().optional(),
+            "@_location": z.string().optional(),
+          }),
+        ),
+      })
+      .optional(),
     sheetData: z.union([
       z.literal(""),
       z.object({ row: z.array(z.object({ c: z.array(cell).optional() })).optional() }),
@@ -95,9 +106,25 @@ export function inspectWorkbook(bytes: Uint8Array) {
       !/^(?:\/xl\/)?worksheets\/[\w.-]+\.xml$/.test(target)
     )
       throw new Error("Unsupported worksheet");
-    const data = rows.parse(read(target.startsWith("/") ? target.slice(1) : `xl/${target}`))
-      .worksheet.sheetData;
+    const sheetPath = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
+    const { sheetData: data, hyperlinks } = rows.parse(read(sheetPath)).worksheet;
     line({ sheet: sheet["@_name"] });
+    if (hyperlinks) {
+      const relPath = `${sheetPath.replace("worksheets/", "worksheets/_rels/")}.rels`;
+      const targets = new Map(
+        archive.paths.includes(relPath)
+          ? relationships
+              .parse(read(relPath))
+              .Relationships.Relationship.map((r) => [r["@_Id"], r["@_Target"]])
+          : [],
+      );
+      for (const link of hyperlinks.hyperlink) {
+        const id = link["@_id"];
+        const href = id ? targets.get(id) : undefined;
+        if (id && !href) throw new Error("Missing hyperlink target");
+        line({ cell: link["@_ref"], hyperlink: href, location: link["@_location"] });
+      }
+    }
     if (!data) continue;
     for (const row of data.row ?? [])
       for (const c of row.c ?? []) {

@@ -15,6 +15,9 @@ const guidance: Record<HelperRole, string> = {
     "Independently try to disprove completion against each acceptance criterion. Inspect available artifacts. Treat prior claims as leads only. Report completed only for verified work, requires_work for concrete gaps or blocked for missing evidence.",
 };
 
+export const REVIEW_REQUIRED =
+  "Attachment withheld. An independent verifier must read this file version and return completed without unresolved checks. Report the gap and do not deliver another way.";
+
 export function helperPrompt(input: {
   name: string;
   task: string;
@@ -27,7 +30,7 @@ export function helperPrompt(input: {
     "Complete the delegated task using the available tools and applicable permission and approval rules. Questions and approval requests appear in the parent conversation. Ask through those tools when input is needed. You cannot delegate further or change the parent bot's settings. Finish with a concise result for the parent; do not address the user directly.",
     guidance[input.role ?? "general"],
     input.role === "verifier"
-      ? "Read the actual artifact with read_file, including formulas for XLSX. Distinguish observed cells, cached values and independently calculated results. If inspection fails, the artifact is unverified."
+      ? "Read the actual artifact with read_file, including formulas and hyperlink targets for XLSX. Distinguish observed cells, cached values and independently calculated results. If inspection fails, the artifact is unverified."
       : "",
     "Run independent reads together. End with outcome, evidence, changes and unresolved blockers. Put critical caveats last.",
     input.role && input.role !== "general"

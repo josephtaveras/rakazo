@@ -124,7 +124,7 @@ export const fleetTools: ConnectorTool[] = [
           type: "string",
           enum: HelperRole.options,
           description:
-            "Researcher, planner and verifier have limited read tools. For an artifact audit, save the draft first, then give the verifier its exact path or ID and checks. Implementer can act under normal approvals. General is the default.",
+            "Use verifier for every independent audit. Only a verifier can approve delivery. Save the draft first and give it the exact path, checks and read_file access instructions. Researcher and planner are also read-only. Implementer can act under normal approvals.",
         },
         resume_from: {
           type: "string",
@@ -134,7 +134,7 @@ export const fleetTools: ConnectorTool[] = [
         wait_for_results: {
           type: "boolean",
           description:
-            "Send all assignments together. Multiple accepted assignments pause for one combined result. Set false if more assignments or independent work remain, true to wait for a single helper.",
+            "Send all assignments together. Research, planning, verification and parallel assignments pause for a combined result. Set false only for more dispatches, true to wait for another single helper.",
         },
         queue_if_busy: {
           type: "boolean",

@@ -240,6 +240,7 @@ export async function readFileFromTool(
   args: Record<string, unknown>,
   readStoppedFile?: (storedPath: string, maxBytes: number) => Promise<Uint8Array | undefined>,
   modelSeesImages = false,
+  inspected?: (bytes: Uint8Array) => Promise<void>,
 ) {
   const { botId, computerMode, computer, context, runSecrets } = workspace;
   const filePath = String(args.path ?? "");
@@ -283,7 +284,9 @@ export async function readFileFromTool(
   }
   // Redact the whole decoded text before any line is selected, so a secret is never
   // split across a chunk boundary by the range cut.
-  return readFileRangeResult(filePath, redactSecrets(decoded, runSecrets), args);
+  const result = readFileRangeResult(filePath, redactSecrets(decoded, runSecrets), args);
+  if (!("error" in result)) await inspected?.(bytes);
+  return result;
 }
 
 const PLOTTED_CHANNELS = ["x", "x1", "x2", "y", "y1", "y2", "fx", "fy"] as const;

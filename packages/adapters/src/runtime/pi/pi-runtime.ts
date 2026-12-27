@@ -1,4 +1,3 @@
-import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai";
@@ -75,7 +74,7 @@ import {
   toAgentTools,
   toolCallBudgetFor,
 } from "./tools/pi-runtime-tools.js";
-import { turnBudget } from "./tools/turn-budget.js";
+import { handsOffBatch, turnBudget } from "./tools/turn-budget.js";
 import { withPiTelemetry } from "./usage/pi-telemetry.js";
 import { observedPiStream } from "./usage/pi-usage.js";
 
@@ -101,29 +100,6 @@ export interface PiAgentRuntimeOptions {
       usage: AgentUsage;
     },
   ) => void;
-}
-
-// Pi completes all siblings before finishTurn. A mixed or failed batch still needs the parent.
-function handsOffBatch(turn: AgentTurnContext) {
-  if (!turn.toolResults.length || turn.message?.role !== "assistant") return false;
-  const calls = turn.message.content.filter((part) => part.type === "toolCall");
-  return (
-    calls.length === turn.toolResults.length &&
-    calls.every((call) => call.name === "run_subagent") &&
-    (calls.length > 1 || calls[0]?.arguments.wait_for_results === true) &&
-    !calls.some((call) => call.arguments.wait_for_results === false) &&
-    turn.toolResults.every((result) => {
-      const details = result.details as { ok?: unknown; id?: unknown; error?: unknown } | undefined;
-      return (
-        result.toolName === "run_subagent" &&
-        !result.isError &&
-        details?.ok === true &&
-        typeof details.id === "string" &&
-        details.id.length > 0 &&
-        details.error == null
-      );
-    })
-  );
 }
 
 export class PiAgentRuntime implements AgentRuntime {
@@ -262,6 +238,7 @@ export class PiAgentRuntime implements AgentRuntime {
         trackedBudget = toolCallBudgetFor(
           request.runId,
           typeof saved?.toolCallCount === "number" ? saved.toolCallCount : 0,
+          typeof saved?.newTokens === "number" ? saved.newTokens : 0,
         );
         const initialModelTarget: RuntimeModelTarget = {
           media: request.loadTurnMedia && turnMedia(request.loadTurnMedia, model, request.model),
@@ -340,12 +317,15 @@ export class PiAgentRuntime implements AgentRuntime {
         const replayBudget = Number(process.env.RAKAZO_REPLAYED_TOOL_TEXT_BUDGET_BYTES ?? 0);
         const wireContext = (prepared: Context) =>
           withLeadingUser(
-            host.toolResultRecovery && Number.isSafeInteger(replayBudget) && replayBudget > 0
+            host.toolResultRecovery &&
+              (request.usageOperationKind === "subagent" ||
+                (Number.isSafeInteger(replayBudget) && replayBudget > 0))
               ? projectReplayedToolResults(
                   prepared,
                   host.toolResultRecovery,
-                  replayBudget,
+                  Number.isSafeInteger(replayBudget) && replayBudget > 0 ? replayBudget : Infinity,
                   request.verbatimMcpServers,
+                  request.usageOperationKind === "subagent" ? 32_768 : Infinity,
                 )
               : prepared,
           );
@@ -377,6 +357,7 @@ export class PiAgentRuntime implements AgentRuntime {
           recordUsage: request.onUsage,
           onUsage: (usage: AgentUsage) => {
             contextPolicy.onUsage(usage);
+            budget.recordUsage(usage);
             const decision = contextPolicy.getDecision();
             if (decision && sentContext) {
               const { messages } = normalizeContext(sentContext.context);
@@ -449,7 +430,11 @@ export class PiAgentRuntime implements AgentRuntime {
         const hasBackups = Boolean(request.fallbackModels?.length);
         let agent: Agent;
         let activeStreamTarget = host.activeModel;
-        const budget = turnBudget(host.toolCallBudget, request.wrapUpAfterToolCalls);
+        const budget = turnBudget(
+          host.toolCallBudget,
+          request.wrapUpAfterToolCalls,
+          request.wrapUpAfterTokens,
+        );
         let fallbackState: FallbackStreamState = {
           request,
           getActive: () => activeStreamTarget,
@@ -721,13 +706,28 @@ export class PiAgentRuntime implements AgentRuntime {
             ) {
               return { action: "end" };
             }
+            const handoff = handsOffBatch(turn);
+            const progress =
+              !handoff && turn.toolResults.length && !signal.aborted
+                ? await request.delegatedTaskProgress?.(
+                    turn.toolResults.every((r) =>
+                      [
+                        "web_fetch",
+                        "web_search",
+                        "find_tool",
+                        "search_history",
+                        "read_history",
+                      ].includes(r.toolName),
+                    ),
+                  )
+                : undefined;
             if (
               !signal.aborted &&
               !turnSignal?.aborted &&
               !finishedShells &&
               !host.pendingShells.length &&
               !output.joiningReply &&
-              handsOffBatch(turn) &&
+              (handoff || progress === "handoff") &&
               !agent.hasQueuedMessages()
             ) {
               const steering = await prepared.claimSteering();
@@ -739,7 +739,7 @@ export class PiAgentRuntime implements AgentRuntime {
               }
             }
             if (turn.toolResults.length > 0 && !signal.aborted) {
-              const next = budget.afterTools();
+              const next = budget.afterTools(progress === "wrap");
               if (next?.action === "end") return next;
               if (next) agent.steer({ role: "user", content: next.content, timestamp: Date.now() });
             }
@@ -809,6 +809,7 @@ export class PiAgentRuntime implements AgentRuntime {
             tools,
             pendingToolCallId,
             toolCallCount: host.toolCallBudget.count,
+            newTokens: host.toolCallBudget.newTokens,
             computerMode,
             backupModel: backup,
             mainModelConfig: mode === "main" ? activeStreamTarget.config : mainTarget.config,

@@ -98,3 +98,36 @@ it("leaves out a backup whose provider the member declined in the Space", async 
   const backups = await runModelBackups(deps, run, {}, false, vi.fn()).load();
   expect(backups.map((choice) => choice.modelId)).toEqual(["fixture-kept"]);
 });
+
+it("uses only a same-account research backup, preserves pins and retains the main fallback", async () => {
+  const primary = { provider: "openai", modelId: "fixture-primary", credentialId: "account" };
+  const other = { ...primary, modelId: "gpt-6-luna", credentialId: "other" };
+  const small = { ...other, credentialId: "account" };
+  const deps = {
+    prisma: {
+      userModelRoleChoice: {
+        findMany: async () =>
+          [primary, other, small].map((entry, position) => ({ ...entry, position })),
+      },
+      spaceSettingOverride: { findUnique: async () => null },
+      aiDataDecline: { findMany: async () => [] },
+      userModelPreference: { findMany: async () => [] },
+      userModelCredential: { findMany: async () => [] },
+    },
+    billingEnabled: false,
+  } as unknown as ExecutorDeps;
+  const run = { id: "r", userId: "u", spaceId: "s", modelPinned: false };
+  const backups = runModelBackups(deps, run, {}, false, vi.fn());
+  expect(await backups.researchRoute({ ...primary, thinkingLevel: "high" })).toBeUndefined();
+  expect(await backups.researchRoute({ ...primary, credentialId: "different" })).toEqual({
+    id: primary.modelId,
+    thinkingLevel: "low",
+  });
+  expect(await backups.researchRoute(primary)).toEqual({ id: small.modelId, thinkingLevel: "low" });
+  expect((await backups.load())[0]).toEqual(primary);
+  expect(
+    await runModelBackups(deps, { ...run, modelPinned: true }, {}, false, vi.fn()).researchRoute(
+      primary,
+    ),
+  ).toBeUndefined();
+});

@@ -225,6 +225,7 @@ export async function startTurnModel(
     {
       provider: selectedProvider,
       id: selectedModelId,
+      research: hold.helperRole === "researcher" && !modelChoice.modelProvider,
       credential: selected.credential,
       connectionId: selected.connectionId,
       fixedPersonalConnection: selected.fixedPersonalConnection,
@@ -247,8 +248,7 @@ export async function startTurnModel(
     resolved,
   } = started.start;
   runSecrets.push(...resolved.redact);
-  // A pin stays as it was created. Unpinned runs still record the model they
-  // used; modelPinned is what keeps that record from becoming the next choice.
+  // Recording the model used must not pin the next run to it.
   if (!run.modelPinned) {
     await deps.prisma.run.updateMany({
       where: { id: runId, status: "running", leaseOwner: workerId, leaseFence: fence },

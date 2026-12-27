@@ -14,6 +14,7 @@ import {
   retryWhileDatabaseUnavailable,
   settleReleasedTakeoverCards,
   spacePaused,
+  storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
 import { bestEffort, enrichLogContext, getLogger } from "@rakazo/logging";
@@ -50,6 +51,7 @@ const RUN_HEARTBEAT_MS = 60_000;
 export interface RunExecutorServices extends Omit<RunProviders, "cloudAgent" | "media"> {
   /** The dependencies as they were passed in, before createRunExecutor wraps run finalization. */
   executorDeps: ExecutorDeps;
+  researchWeb: (root: string) => RunProviders["web"];
   contextStrategy: AgentContextStrategy;
   resolveConnectedModel: (
     ...args: Parameters<typeof resolveConnectedRunModel> extends [ExecutorDeps, ...infer Rest]
@@ -143,7 +145,7 @@ export async function claimRunAttempt(deps: ExecutorDeps, run: ContinuableRun, w
     run.trigger === BACKGROUND_HELPER_TRIGGER && run.sourceMessageId
       ? await deps.prisma.message.findFirst({
           where: { id: run.sourceMessageId, botId: run.botId, thread: { spaceId: run.spaceId } },
-          select: { threadId: true },
+          select: { id: true, threadId: true, blocks: true },
         })
       : null;
   return {
@@ -151,6 +153,9 @@ export async function claimRunAttempt(deps: ExecutorDeps, run: ContinuableRun, w
     ...started,
     setupFailure,
     helperConversationThreadId: helperConversation?.threadId,
+    helperRole: helperConversation
+      ? storedMessageBlocks(helperConversation).find((block) => block.kind === "subagent")?.role
+      : undefined,
   };
 }
 

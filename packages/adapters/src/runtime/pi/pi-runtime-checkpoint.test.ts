@@ -53,6 +53,7 @@ it("resumes a deferred script child before unstarted siblings without repeating 
     tools: [],
     pendingToolCallId: executionKey,
     toolCallCount: 3,
+    newTokens: 4800,
     mainModelConfig: model,
     provider: model.provider,
     modelId: model.id,
@@ -64,6 +65,7 @@ it("resumes a deferred script child before unstarted siblings without repeating 
     model,
   );
   // Keep the provider's signed blocks and narration with the calls they precede.
+  expect(restored.newTokens).toBe(4800);
   expect(parent.content).toHaveLength(5);
   expect(restored.messages[0]).toEqual({
     ...parent,

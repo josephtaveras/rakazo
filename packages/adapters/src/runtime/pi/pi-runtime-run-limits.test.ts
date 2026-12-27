@@ -12,6 +12,12 @@ function chunk(delta: Record<string, unknown>, finishReason: string) {
   return `data: ${JSON.stringify({
     id: "fixture",
     choices: [{ index: 0, delta, finish_reason: finishReason }],
+    usage: {
+      prompt_tokens: 1000,
+      completion_tokens: 100,
+      total_tokens: 1100,
+      prompt_tokens_details: { cached_tokens: 800 },
+    },
   })}\n\ndata: [DONE]\n\n`;
 }
 
@@ -65,7 +71,7 @@ async function pagingModel(options: { heedsWrapUp: boolean; pagesPerStep?: numbe
   };
 }
 
-async function runHelper(baseUrl: string) {
+async function runHelper(baseUrl: string, wrapUpAfterTokens?: number) {
   const executeTool = vi.fn(async (_name: string, args: Record<string, unknown>) => ({
     page: args.page,
     // Each page is as large as a tool result may be when it enters the transcript.
@@ -80,6 +86,7 @@ async function runHelper(baseUrl: string) {
     history: [],
     usageOperationKind: "subagent",
     ...HELPER_RUN_LIMITS,
+    wrapUpAfterTokens,
     tools: [
       {
         name: "read_page",
@@ -109,6 +116,18 @@ async function runHelper(baseUrl: string) {
   }
   return { events, executeTool };
 }
+
+it("wraps up on cumulative new tokens without charging cached reads", async () => {
+  const model = await pagingModel({ heedsWrapUp: true });
+  try {
+    const { events, executeTool } = await runHelper(model.baseUrl, 600);
+    expect(executeTool).toHaveBeenCalledTimes(2);
+    expect(model.sentTokens).toHaveLength(3);
+    expect(events.at(-1)?.type).toBe("done");
+  } finally {
+    await model.close();
+  }
+});
 
 it("keeps a long helper loop on a wide model under its context budget and ends it with a result", async () => {
   const model = await pagingModel({ heedsWrapUp: true });
