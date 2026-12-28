@@ -40,6 +40,13 @@ const finished = {
 };
 
 describe("SubagentCard", () => {
+  it("keeps a queued helper stoppable without showing active work", () => {
+    const card = mountCard({ ...finished, status: "running", queued: true }, async () => {});
+    expect(card.toggle()?.textContent).toBe("writerQueued");
+    expect(card.toggle()?.querySelector(".animate-spin")).toBeNull();
+    expect(card.get("subagent-card")?.querySelectorAll("button")).toHaveLength(2);
+    card.unmount();
+  });
   it.each([
     ["completed", "Completed"],
     ["blocked", "Blocked"],

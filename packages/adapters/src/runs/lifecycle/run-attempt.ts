@@ -7,6 +7,7 @@ import {
   cancelDeactivatedAccountRuns,
   cancelPausedSpaceRuns,
   cancelRunsInTransaction,
+  changeMessageBlocks,
   createPendingSteeringRun,
   databaseOutage,
   RunHistoryWriteError,
@@ -190,15 +191,50 @@ export async function claimRunAttempt(deps: ExecutorDeps, run: ContinuableRun, w
           select: { id: true, threadId: true, blocks: true },
         })
       : null;
+  const helper = helperConversation
+    ? storedMessageBlocks(helperConversation).find((block) => block.kind === "subagent")
+    : undefined;
+  if (helperConversation && helper?.queued && !setupFailure)
+    // A display update must not strand an already started attempt.
+    await bestEffort("show started helper", markHelperStarted(deps, run, helperConversation));
   return {
     ...claim,
     ...started,
     setupFailure,
     helperConversationThreadId: helperConversation?.threadId,
-    helperRole: helperConversation
-      ? storedMessageBlocks(helperConversation).find((block) => block.kind === "subagent")?.role
-      : undefined,
+    helperRole: helper?.role,
   };
+}
+
+// Re-read under the same parent lock as settlement so a concurrent stop always wins.
+async function markHelperStarted(
+  deps: ExecutorDeps,
+  run: ContinuableRun,
+  card: { id: string; threadId: string },
+) {
+  const event = await deps.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM threads WHERE id = ${card.threadId} FOR UPDATE`;
+    const message = await tx.message.findFirst({
+      where: { id: card.id, threadId: card.threadId, botId: run.botId },
+      select: { id: true, blocks: true },
+    });
+    if (!message) return;
+    const next = changeMessageBlocks(message, (block) =>
+      block.kind === "subagent" && block.status === "running" && block.queued
+        ? { ...block, queued: undefined }
+        : block,
+    );
+    if (!next) return;
+    await tx.message.update({ where: { id: card.id }, data: { blocks: next.stored } });
+    return appendEventInTransaction(tx, {
+      spaceId: run.spaceId,
+      threadId: card.threadId,
+      botId: run.botId,
+      type: "thread.message.updated",
+      payload: { messageId: card.id, role: "bot", blocks: next.blocks },
+    });
+  }, THREAD_LOCK_TRANSACTION_OPTIONS);
+  if (event) await deps.events.notify(card.threadId, event.seq);
 }
 
 type ClaimedRun = NonNullable<Awaited<ReturnType<typeof claimRun>>> & {

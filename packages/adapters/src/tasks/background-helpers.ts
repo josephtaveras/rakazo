@@ -296,14 +296,6 @@ export async function startBackgroundHelper(
     name: input.name,
     note: startedNote(input.name),
   });
-  const card: HelperBlock = {
-    kind: "subagent",
-    agentId: input.executionId,
-    role,
-    name: input.name,
-    task: input.task,
-    status: "running",
-  };
   const committed = await deps.prisma.$transaction(async (tx) => {
     // Every start goes through this chat, so its lock makes the replay check and the cap exact
     // even when one turn starts several helpers at once.
@@ -334,6 +326,16 @@ export async function startBackgroundHelper(
     });
     const limit = maxParallelSubagents();
     const queued = running >= limit;
+    const card: HelperBlock = {
+      kind: "subagent",
+      agentId: input.executionId,
+      role,
+      name: input.name,
+      task: input.task,
+      status: "running",
+      ...(queued ? { queued: true } : {}),
+    };
+
     if (queued && ((!input.queueIfBusy && !followup) || running >= limit + MAX_QUEUED_HELPERS))
       return "full" as const;
     let previous: string | undefined;
@@ -775,6 +777,7 @@ export async function returnHelperOutcome(
         ...(report ? { report } : {}),
         status: outcome.status === "completed" ? "completed" : "failed",
         ...detail,
+        queued: undefined,
         progress: undefined,
         result,
       };

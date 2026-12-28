@@ -84,7 +84,7 @@ export function SubagentCard({
           <span dir="auto" className="min-w-0 truncate text-body-sm font-medium text-foreground">
             {block.name}
           </span>
-          {running ? (
+          {running && !block.queued ? (
             <Spinner aria-hidden className="size-3 shrink-0 motion-reduce:animate-none" />
           ) : null}
           <HelperStatus block={block} />

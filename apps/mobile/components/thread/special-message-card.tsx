@@ -147,7 +147,7 @@ function HelperMessageCard({
                 gap: 6,
               }}
             >
-              {running && !helperReducedMotion ? (
+              {running && !special.queued && !helperReducedMotion ? (
                 <ActivityIndicator size="small" color={tokens.mutedForeground} />
               ) : (
                 <NativeSymbol

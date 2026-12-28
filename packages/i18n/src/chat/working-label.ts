@@ -37,7 +37,7 @@ export function workingFallback(
 }
 
 export function helperStatusLabel(block: Extract<MessageBlock, { kind: "subagent" }>) {
-  if (block.status === "running") return t`Running`;
+  if (block.status === "running") return block.queued ? t`Queued` : t`Running`;
   if (block.status === "failed") return helperCardState(block).stopped ? t`Stopped` : t`Failed`;
   switch (block.report?.outcome) {
     case "blocked":

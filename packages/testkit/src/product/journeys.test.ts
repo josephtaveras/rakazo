@@ -2124,7 +2124,7 @@ describeJourneys("required product journeys", () => {
         .filter((block) => block.kind === "subagent")
         .map((block) => ({
           messageId: message.id,
-          ...(block as { status?: string; result?: string; task?: string }),
+          ...(block as { status?: string; result?: string; task?: string; queued?: boolean }),
         })),
     );
   }
@@ -2654,11 +2654,42 @@ describeJourneys("required product journeys", () => {
       const first = await startHelper(cookie, bot.id, "keep working on the venue list");
       if (!("id" in first) || !first.id) throw new Error("Missing first card");
       await waitForHelper(bot.id, "running");
+      const enqueue = async () => {
+        const result = await startHelper(
+          cookie,
+          bot.id,
+          "keep working on the venue list",
+          undefined,
+          { queueIfBusy: true },
+        );
+        if (!("id" in result) || !result.id) throw new Error("Missing queued card");
+        const id = result.id;
+        const read = async () =>
+          (await helperCards(cookie, bot.id)).find((card) => card.messageId === id);
+        expect(await read()).toMatchObject({ status: "running", queued: true });
+        expect(
+          await prisma.run.findFirstOrThrow({ where: { sourceMessageId: id, trigger: "helper" } }),
+        ).toMatchObject({ startedAt: null, status: "queued" });
+        return {
+          read,
+          stop: () => rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: id }),
+        };
+      };
+      const cancelled = await enqueue();
+      await cancelled.stop();
+      await waitForDatabase(async () => (await cancelled.read())?.status === "failed");
+      expect((await cancelled.read())?.queued).toBeUndefined();
+      const slow = await enqueue();
+      await rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: first.id });
+      await waitForDatabase(async () => {
+        const card = await slow.read();
+        return card?.status === "running" && !card.queued;
+      });
       const next = await startHelper(cookie, bot.id, "summarize venues", undefined, {
         queueIfBusy: true,
       });
       expect(next).toMatchObject({ ok: true, queued: true });
-      await rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: first.id });
+      await slow.stop();
       await waitForHelper(bot.id, "completed");
     } finally {
       vi.unstubAllEnvs();
