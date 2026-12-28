@@ -2487,6 +2487,11 @@ describeJourneys("required product journeys", () => {
     );
     expect(approval).toBeDefined();
     expect(answerableAskMessageIds(snapshot).has(approval!.id)).toBe(true);
+    const requests = async () =>
+      (
+        await rpc<import("@rakazo/contracts").SpaceNavigation>(app, cookie, "spaces/list")
+      ).current.bots.find((b) => b.id === bot.id)?.pendingRequestCount;
+    expect(await requests()).toBe(1);
     expect(await prisma.message.count({ where: { threadId: helper.threadId, role: "bot" } })).toBe(
       0,
     );
@@ -2525,6 +2530,7 @@ describeJourneys("required product journeys", () => {
       answer: "allow",
     });
     await waitForHelper(bot.id, "completed");
+    expect(await requests()).toBeUndefined();
     const answered = await prisma.message.findUniqueOrThrow({ where: { id: approval!.id } });
     expect(answered.threadId).toBe(chat.id);
     expect(answered.blocks).toEqual(
@@ -2918,6 +2924,12 @@ describeJourneys("required product journeys", () => {
     const waiting = await waitForHelper(bot!.id, "waiting_input", groupThread.id);
     const pending = await rpc<Snap>(app, cookie, "threads/get", { groupId: group.id });
     expect(pending.activeRuns?.map((run) => run.id)).toContain(waiting.id);
+    const navigation = await rpc<import("@rakazo/contracts").SpaceNavigation>(
+      app,
+      cookie,
+      "spaces/list",
+    );
+    expect(navigation.current.groups.find((g) => g.id === group.id)?.pendingRequestCount).toBe(1);
     const ask = pending.messages.find(
       (message) =>
         message.runId === waiting.id && message.blocks.some((block) => block.kind === "ask"),

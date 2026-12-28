@@ -16,20 +16,19 @@ it("reflects roster changes and opens the selected bot in its organization", asy
       root.render(
         <MissionControl
           openSpaceChat={open}
-          snapshot={{
-            botId: "b",
-            messages: [
-              {
-                id: "ask",
-                threadId: "chat",
-                role: "bot",
-                seq: 1,
-                createdAt: "2026-01-01",
-                blocks: [{ kind: "ask", text: "Fetch?", status: pending ? "pending" : "answered" }],
-              },
-            ],
-          }}
-          bots={[bot, { ...bot, id: "b", spaceId: "two", name: "Second", status }]}
+          bots={[
+            bot,
+            {
+              ...bot,
+              id: "b",
+              spaceId: "two",
+              name: "Second",
+              status,
+              pendingRequestCount: pending ? 2 : undefined,
+              group: pending,
+              error: pending && status === "failed",
+            },
+          ]}
         />,
       ),
     );
@@ -42,7 +41,14 @@ it("reflects roster changes and opens the selected bot in its organization", asy
       "FirstWaiting in line…",
     ]);
     render("queued", true);
-    expect(rows()[0]?.textContent).toBe("SecondNeeds an answer");
+    expect(rows()[0]?.textContent).toBe("SecondNeeds an answer (2)");
+    render("failed", true);
+    expect(rows()[0]?.textContent).toContain("ErrorNeeds an answer (2)");
+    render("waiting_takeover", true);
+    expect(rows()[0]?.textContent).toContain("Needs youNeeds an answer (2)");
+    await act(async () => (rows()[0] as HTMLButtonElement).click());
+    expect(open).toHaveBeenCalledWith("two", "/app/g/b");
+    await act(async () => host.querySelector("button")!.click());
     render("running");
     expect(rows().map((row) => row.textContent)).toEqual([
       "FirstWaiting in line…",

@@ -24,6 +24,7 @@ import {
   isSpaceOwner,
   leaveSpace,
   listSpaceMembers,
+  pendingRequestCounts,
   previewSpaceInvite,
   recordAuditEvent,
   removeSpaceMember,
@@ -659,6 +660,17 @@ async function memberSpaceNavigation(
   ]);
   const currentMembership = memberships.find((membership) => membership.spaceId === actor.spaceId);
   if (!currentMembership) throw new IsolationError();
+  const counts = await pendingRequestCounts(
+    deps.prisma,
+    actor.userId,
+    [...currentBots, ...inactiveBots, ...currentGroups, ...inactiveGroups].map(
+      (chat) => chat.threadId,
+    ),
+  );
+  const withRequests = <T extends { threadId: string }>(chat: T) => ({
+    ...chat,
+    pendingRequestCount: counts.get(chat.threadId),
+  });
   const botsBySpace = partitionBySpace([...currentBots, ...inactiveBots]);
   const groupsBySpace = partitionBySpace([...currentGroups, ...inactiveGroups]);
   const sectionsBySpace = partitionBySpace(botSections);
@@ -682,8 +694,8 @@ async function memberSpaceNavigation(
       id: actor.spaceId,
       name: currentMembership.space.name,
       ...(currentMembership.space.pausedAt && { paused: true }),
-      bots: currentBots,
-      groups: currentGroups,
+      bots: currentBots.map(withRequests),
+      groups: currentGroups.map(withRequests),
       externalConversations: externalConversations.filter(
         (conversation) => conversation.spaceId === actor.spaceId,
       ),
@@ -718,6 +730,7 @@ async function memberSpaceNavigation(
           (membershipCounts.get(membership.organizationId) ?? 0) > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),
         bots: spaceBots.map((bot) => ({
+          pendingRequestCount: counts.get(bot.threadId),
           id: bot.id,
           isPrimary: bot.isPrimary,
           parentBotId: bot.parentBotId,
@@ -742,6 +755,7 @@ async function memberSpaceNavigation(
           canManageAccess: bot.canManageAccess,
         })),
         groups: spaceGroups.map((group) => ({
+          pendingRequestCount: counts.get(group.threadId),
           id: group.id,
           spaceId: group.spaceId,
           name: group.name,

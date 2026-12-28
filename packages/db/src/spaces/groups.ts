@@ -59,6 +59,7 @@ type SpaceGroupRecord = Pick<
   "id" | "spaceId" | "userId" | "name" | "pinned" | "sectionId" | "updatedAt" | "members"
 > & {
   thread: {
+    id: string;
     reads: ThreadReadState[];
     messages: Array<{ blocks: unknown }>;
   } | null;
@@ -101,7 +102,10 @@ function mapGroup(group: ViewedGroupRecord): Group {
   };
 }
 
-function mapSpaceGroup(group: SpaceGroupRecord, canDelete: boolean): SpaceGroup {
+function mapSpaceGroup(
+  group: SpaceGroupRecord,
+  canDelete: boolean,
+): SpaceGroup & { threadId: string } {
   if (!group.thread) throw new IsolationError("Group is missing its thread");
   return {
     id: group.id,
@@ -110,6 +114,7 @@ function mapSpaceGroup(group: SpaceGroupRecord, canDelete: boolean): SpaceGroup 
     pinned: group.pinned,
     sectionId: group.sectionId,
     members: mapGroupMembers(group.members),
+    threadId: group.thread.id,
     preview: previewFromBlocks(group.thread.messages[0]?.blocks),
     unread: unreadFor(group.thread),
     snoozedUntil: snoozedUntilFor(group.thread),
@@ -405,7 +410,7 @@ export function createGroupRepos(prisma: PrismaClient) {
   async function listSpaceGroupsForSpaces(
     spaceIds: string[],
     userId: string,
-  ): Promise<SpaceGroup[]> {
+  ): Promise<(SpaceGroup & { threadId: string })[]> {
     if (spaceIds.length === 0) return [];
     const [owned, rows] = await Promise.all([
       ownedSpaceIds(prisma, userId, spaceIds),

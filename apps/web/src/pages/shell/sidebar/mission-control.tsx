@@ -1,5 +1,4 @@
 import { Trans } from "@lingui/react/macro";
-import type { ThreadSnapshot } from "@rakazo/contracts";
 import {
   Button,
   Dialog,
@@ -19,38 +18,25 @@ type Row = {
   origin?: string | null;
   status: string;
   error: boolean;
+  group?: boolean;
+  pendingRequestCount?: number;
 };
 
 export function MissionControl({
   bots,
   openSpaceChat,
-  snapshot,
 }: {
   bots: Row[];
-  snapshot?: Pick<ThreadSnapshot, "botId" | "groupId" | "messages"> | null;
   openSpaceChat: (spaceId: string, path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (bots.length < 2) return null;
+  if (bots.length < 2 && !bots[0]?.pendingRequestCount) return null;
   const attention: Row[] = [],
     working: Row[] = [],
     other: Row[] = [];
-  // Helper approvals live on parent message cards outside the foreground run status.
-  const pendingBot =
-    open &&
-    snapshot &&
-    !snapshot.groupId &&
-    snapshot.messages.some((message) =>
-      message.blocks.some(
-        (block) =>
-          block.kind === "ask" && block.status !== "answered" && !block.expired && !block.dismissed,
-      ),
-    )
-      ? snapshot.botId
-      : undefined;
-  for (const row of bots) {
-    const bot = row.id === pendingBot ? { ...row, status: "waiting_input", error: false } : row;
+  for (const bot of bots) {
     if (
+      bot.pendingRequestCount ||
       bot.error ||
       bot.status === "failed" ||
       bot.status === "waiting_input" ||
@@ -68,25 +54,37 @@ export function MissionControl({
         </SectionHeading>
         {rows.map((bot) => (
           <Button
-            key={`${bot.spaceId}:${bot.id}`}
+            key={`${bot.spaceId}:${bot.group ? "group" : "bot"}:${bot.id}`}
             variant="ghost"
-            className="w-full justify-between gap-3"
+            className="h-auto min-h-8 w-full justify-between gap-3 py-1"
             onClick={() => {
               setOpen(false);
-              openSpaceChat(bot.spaceId, `/app/${bot.id}`);
+              openSpaceChat(bot.spaceId, bot.group ? `/app/g/${bot.id}` : `/app/${bot.id}`);
             }}
           >
             <span className="truncate">
               {bot.name}
               {bot.origin && <span className="ml-2 text-muted-foreground">{bot.origin}</span>}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {bot.error ? (
+            <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground">
+              {bot.error || bot.status === "failed" ? (
                 <Trans>Error</Trans>
+              ) : bot.status === "waiting_takeover" ? (
+                compactRosterStatusLabel(bot.status)
+              ) : null}
+              {bot.pendingRequestCount ? (
+                <span>
+                  {compactRosterStatusLabel("waiting_input")}
+                  {bot.pendingRequestCount > 1 && ` (${bot.pendingRequestCount})`}
+                </span>
               ) : (
+                !bot.error &&
                 (rosterWorkStatusLabel(bot.status) ??
-                compactRosterStatusLabel(bot.status) ??
-                (bot.status === "idle" ? <Trans>Idle</Trans> : null))
+                  (bot.status === "waiting_input" ? (
+                    compactRosterStatusLabel(bot.status)
+                  ) : bot.status === "idle" ? (
+                    <Trans>Idle</Trans>
+                  ) : null))
               )}
             </span>
           </Button>

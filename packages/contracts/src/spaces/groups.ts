@@ -38,6 +38,7 @@ export const GroupSchema = z.object({
   archivedAt: z.string().nullable(),
   members: z.array(GroupMemberSchema),
   threadId: Id,
+  pendingRequestCount: z.number().int().positive().optional(),
   preview: z.string(),
   unread: z.boolean(),
   /** Hidden from the viewer's chat list until then; past, the chat has just woken. */

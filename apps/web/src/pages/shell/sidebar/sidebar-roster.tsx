@@ -789,25 +789,23 @@ export function SidebarRoster({
       ) : null}
       {!mini && !searching && (
         <MissionControl
-          snapshot={activeSnapshot}
           openSpaceChat={openSpaceChat}
           bots={sidebarGroups.flatMap((group) =>
-            group.bots.flatMap((item) =>
-              item.kind === "bot"
-                ? [
-                    {
-                      id: item.chat.id,
-                      spaceId: item.chat.spaceId,
-                      name: item.chat.name,
-                      status: item.chat.status,
-                      origin: inbox.labels.get(item.chat.spaceId),
-                      error:
-                        rosterHasUndismissedRunError(item.chat.runErrorId, dismissedRunErrorIds) ||
-                        (active?.id === item.chat.id && Boolean(displayedRunError)),
-                    },
-                  ]
-                : [],
-            ),
+            group.bots
+              .filter((item) => item.kind === "bot" || item.chat.pendingRequestCount)
+              .map((item) => ({
+                id: item.chat.id,
+                spaceId: item.chat.spaceId,
+                name: item.chat.name,
+                group: item.kind === "group",
+                pendingRequestCount: item.chat.pendingRequestCount,
+                status: item.kind === "bot" ? item.chat.status : "idle",
+                origin: inbox.labels.get(item.chat.spaceId),
+                error:
+                  item.kind === "bot" &&
+                  (rosterHasUndismissedRunError(item.chat.runErrorId, dismissedRunErrorIds) ||
+                    (active?.id === item.chat.id && Boolean(displayedRunError))),
+              })),
           )}
         />
       )}
