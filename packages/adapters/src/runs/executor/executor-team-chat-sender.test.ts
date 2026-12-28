@@ -111,7 +111,10 @@ async function teamChatRun(input: {
     user: { findUnique: vi.fn(async () => null) },
     run: {
       findFirst: vi.fn(async () => original),
-      findUnique: vi.fn(async () => run),
+      count: vi.fn(async () => 0),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        where.id === original.id ? original : run,
+      ),
       findUniqueOrThrow: vi.fn(async (args?: { select?: { prompt?: boolean } }) =>
         args?.select?.prompt
           ? {

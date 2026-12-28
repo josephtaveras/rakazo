@@ -282,6 +282,8 @@ function fixture(runId = "run-1") {
     billingEntry: { findUnique: vi.fn(async () => null) },
     user: { findUnique: vi.fn(async () => null) },
     run: {
+      // No delegated work is outstanding when this checkpoint resumes.
+      findMany: vi.fn(async () => []),
       findUnique: vi.fn(async () => run),
       findUniqueOrThrow: vi.fn(async (args?: { select?: { prompt?: boolean } }) =>
         args?.select?.prompt ? { id: run.taskId, prompt: "Update shared state" } : run,
@@ -865,13 +867,16 @@ it("resumes at the call whose computer was busy instead of messaging the other b
           message.role === "toolResult" ? [message.toolName] : [],
         ),
       );
-      if (!answered.has("message_bot"))
+      if (!answered.has("use_tool"))
         return respond(target, [
           {
             type: "toolCall",
             id: `note-${++asked}`,
-            name: "message_bot",
-            arguments: { bot_id: "bot-2", message: `Please review draft ${asked}` },
+            name: "use_tool",
+            arguments: {
+              name: "message_bot",
+              arguments: { bot_id: "bot-2", message: `Please review draft ${asked}` },
+            },
           },
         ]);
       if (!answered.has("shell"))
