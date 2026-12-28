@@ -108,43 +108,41 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "run_subagent",
-    description:
-      "Delegate a task to an independent subagent. Returns immediately; its result comes back later. You remain available to the user. Never call this because the user asked to create a bot — that is spawn_bot, and spawn_bot alone.",
+    description: "Delegate asynchronously. For a new bot use spawn_bot only.",
     inputSchema: {
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "Short label shown in the thread, e.g. scout or reviewer.",
+          description: "Short thread label.",
         },
         task: {
           type: "string",
-          description: "Objective, scope, ownership, acceptance criteria and evidence to return.",
+          description: "Goal, scope, owner, acceptance checks and evidence.",
         },
         role: {
           type: "string",
           enum: HelperRole.options,
           description:
-            "Use verifier for every independent audit. Only a verifier can approve delivery. Save the draft first and give it the exact path, checks and read_file access instructions. Researcher and planner are also read-only. Implementer can act under normal approvals.",
+            "Only verifier can audit and approve delivery. Save first, give path, checks and read_file instructions. Researcher and planner are also read-only. Implementer needs normal approvals.",
         },
         resume_from: {
           type: "string",
           description:
-            "Completed or failed helper card id in this chat. Continue from its report in a fresh context. Check uncertain effects before retrying.",
+            "Completed or failed helper card ID here. Resume its report in fresh context. Check effects before retry.",
         },
         wait_for_results: {
           type: "boolean",
           description:
-            "Send all assignments together. Research, planning, verification and parallel assignments pause for a combined result. Set false only for more dispatches, true to wait for another single helper.",
+            "Batch calls. Parallel work, research, planning and audits wait by default. False only to dispatch more, true to await a single helper.",
         },
         queue_if_busy: {
           type: "boolean",
-          description:
-            "Queue independent work when all helper slots are occupied. Do not send it again once accepted.",
+          description: "Queue if full. Never resend accepted work.",
         },
         instructions: {
           type: "string",
-          description: "Optional extra system instructions for the helper.",
+          description: "Extra helper system instructions.",
         },
         model_provider: {
           type: "string",
@@ -156,7 +154,7 @@ export const fleetTools: ConnectorTool[] = [
         },
         thinking_level: {
           type: "string",
-          description: "This subagent only; yours is unchanged.",
+          description: "Helper only.",
         },
       },
       required: ["name", "task"],
