@@ -62,3 +62,60 @@ it("reflects roster changes and opens the selected bot in its organization", asy
     vi.unstubAllGlobals();
   }
 });
+
+it("routes a shared wait to the viewer's actionable chat without a duplicate bot prompt", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  const bot = { id: "a", spaceId: "one", name: "First", status: "waiting_input", error: false };
+  const render = (ask: "group" | "direct" | null, threadStatus: string) =>
+    act(() =>
+      root.render(
+        <MissionControl
+          openSpaceChat={open}
+          bots={[
+            { ...bot, threadStatus, pendingRequestCount: ask === "direct" ? 1 : undefined },
+            { ...bot, id: "b", name: "Second", status: "queued" },
+            ...(ask === "group"
+              ? [
+                  {
+                    ...bot,
+                    id: "g",
+                    name: "Team",
+                    status: "idle",
+                    group: true,
+                    pendingRequestCount: 1,
+                  },
+                ]
+              : []),
+          ]}
+        />,
+      ),
+    );
+  const prompts = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("section button")).filter((row) =>
+      row.textContent?.includes("Needs an answer"),
+    );
+  try {
+    render("group", "running");
+    await act(async () => host.querySelector("button")!.click());
+    expect(prompts().map((row) => row.textContent)).toEqual(["TeamNeeds an answer"]);
+    expect(document.body.textContent).toContain("FirstWorking…");
+    await act(async () => prompts()[0]!.click());
+    expect(open).toHaveBeenCalledWith("one", "/app/g/g");
+    render(null, "idle");
+    await act(async () => host.querySelector("button")!.click());
+    expect(prompts()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("Needs attention");
+    render("direct", "waiting_input");
+    expect(prompts()).toHaveLength(1);
+    await act(async () => prompts()[0]!.click());
+    expect(open).toHaveBeenLastCalledWith("one", "/app/a");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

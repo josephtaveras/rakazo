@@ -17,6 +17,7 @@ type Row = {
   name: string;
   origin?: string | null;
   status: string;
+  threadStatus?: string;
   error: boolean;
   group?: boolean;
   pendingRequestCount?: number;
@@ -34,7 +35,12 @@ export function MissionControl({
   const attention: Row[] = [],
     working: Row[] = [],
     other: Row[] = [];
-  for (const bot of bots) {
+  for (const row of bots) {
+    // A group wait can override the bot's direct thread in the aggregate status.
+    const bot =
+      row.status === "waiting_input" && row.threadStatus !== undefined
+        ? { ...row, status: row.threadStatus }
+        : row;
     if (
       bot.pendingRequestCount ||
       bot.error ||
