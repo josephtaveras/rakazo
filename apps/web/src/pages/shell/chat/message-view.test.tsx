@@ -453,30 +453,39 @@ it("sends a settings Undo through the chat's space client", async () => {
   expect(spaceRpc.bots.update).toHaveBeenCalledTimes(1);
 });
 
-it("stops a background helper from its saved running card, never a turn's live one", () => {
-  const spaceRpc = { threads: { stopHelper: vi.fn(async () => ({ ok: true })) } };
-  const helper = (id: string): ThreadMessage => ({
-    id,
-    threadId: "thread",
-    seq: 1,
-    role: "bot",
-    botId: "bot-1",
-    createdAt: new Date().toISOString(),
-    blocks: [{ kind: "subagent", agentId: id, name: "scout", task: "venues", status: "running" }],
-  });
-  const stopButton = () =>
-    [...container.querySelectorAll("button")].find(
-      (button) => button.getAttribute("aria-label") === "Stop",
-    );
-  renderView("bot", [], { message: helper("subagent:live"), rpc: spaceRpc as never });
-  expect(stopButton()).toBeUndefined();
-  renderView("bot", [], { message: helper("card-1"), rpc: spaceRpc as never });
-  act(() => stopButton()?.click());
-  expect(spaceRpc.threads.stopHelper).toHaveBeenCalledExactlyOnceWith({
-    botId: "bot-1",
-    messageId: "card-1",
-  });
-});
+it.each([{ botId: "bot-1" }, { groupId: "group" }])(
+  "stops a saved helper in %o but never a live card",
+  (target) => {
+    const spaceRpc = { threads: { stopHelper: vi.fn(async () => ({ ok: true })) } };
+    const helper = (id: string): ThreadMessage => ({
+      id,
+      threadId: "thread",
+      seq: 1,
+      role: "bot",
+      botId: "bot-1",
+      createdAt: new Date().toISOString(),
+      blocks: [{ kind: "subagent", agentId: id, name: "scout", task: "venues", status: "running" }],
+    });
+    const stopButton = () =>
+      [...container.querySelectorAll("button")].find(
+        (button) => button.getAttribute("aria-label") === "Stop",
+      );
+    renderView("bot", [], { message: helper("progress:live"), rpc: spaceRpc as never });
+    expect(stopButton()).toBeUndefined();
+    renderView("bot", [], { message: helper("subagent:live"), rpc: spaceRpc as never });
+    expect(stopButton()).toBeUndefined();
+    renderView("bot", [], {
+      message: helper("card-1"),
+      artifactTarget: target,
+      rpc: spaceRpc as never,
+    });
+    act(() => stopButton()?.click());
+    expect(spaceRpc.threads.stopHelper).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      messageId: "card-1",
+    });
+  },
+);
 
 it("draws a reply's pictures in one row instead of one under another", async () => {
   vi.mocked(rpc.artifacts.get).mockResolvedValue({
