@@ -40,6 +40,7 @@ import { executorApprovalFields } from "../../providers/integration/executor/exe
 import { FakeWebProvider } from "../../providers/web/fake/fake-web.js";
 import { routineComputerFingerprint } from "../../routines/routine-owner-computer.js";
 import { ROUTINE_WATCH_NOTE_START, routineWatchNote } from "../../routines/routine-watch.prompt.js";
+import { estimateContextTokens } from "../../runtime/context/context-selection.js";
 import { LocalArtifactStore } from "../../storage/artifacts.js";
 import { fleetTools } from "../../tools/builtin-fleet.tool-definition.js";
 import type * as FleetToolsModule from "../../tools/fleet-tools.js";
@@ -454,6 +455,8 @@ function fixture({
       findMany: vi.fn(async () => []),
     },
     run: {
+      // The fixture has no other helpers competing for the bot's execution slots.
+      count: vi.fn(async () => 0),
       findFirst: vi.fn(
         async (_query?: {
           where?: { trigger?: { in?: string[] } };
@@ -1065,6 +1068,20 @@ describe("personal check-in", () => {
     } as never);
     return f;
   }
+
+  it("leaves room for recent chat when durable memory is full", async () => {
+    const f = check({ existingSharedMemory: "Remember this. ".repeat(3000), readOnlyVetted: true });
+    f.setCalls([]);
+    await f.run();
+    const request = f.runtimeRun.mock.calls[0]![0];
+    expect(request.prompt).toContain("Remember this.");
+    // Reproduce a check with a large tool catalog and the normal output reserve.
+    const fixedTokens = 15_000;
+    const outputReserve = 8_000;
+    expect(fixedTokens + estimateContextTokens(request.prompt) + outputReserve).toBeLessThan(
+      request.contextBudgetTokens!,
+    );
+  });
 
   it("shows the previous alert and the owner's dismissal to the next personal check", async () => {
     const f = check({ readOnlyVetted: true });
