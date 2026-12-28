@@ -40,6 +40,21 @@ const finished = {
 };
 
 describe("SubagentCard", () => {
+  it.each([
+    ["completed", "Completed"],
+    ["blocked", "Blocked"],
+    ["requires_work", "Needs changes"],
+    ["completed_with_caveats", "Completed with caveats"],
+  ] as const)("shows the %s verdict before expansion", (outcome, label) => {
+    const report = { outcome, summary: "Review", evidence: "", changes: "", blockers: "" };
+    const card = mountCard({ ...finished, report });
+    expect(card.toggle()?.textContent).toBe(`writer${label}`);
+    expect(card.get("subagent-body")).toBeNull();
+    card.unmount();
+    const failed = mountCard({ ...finished, status: "failed", report });
+    expect(failed.toggle()?.textContent).toBe("writerFailed");
+    failed.unmount();
+  });
   it.each(["running", "completed", "failed"] as const)(
     "labels %s helpers and respects reduced motion",
     (status) => {
