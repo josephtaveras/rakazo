@@ -1,3 +1,5 @@
+import type { ToolCall as PiCall } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 // Modified in this fork for agent delegation, reporting and memory guidance.
 import { runContinueJob } from "@rakazo/adapter-kit";
 import { settleRunSubagents } from "@rakazo/core";
@@ -10,6 +12,8 @@ import { runModelChoice } from "../models/model-selection.js";
 import type { RunContext } from "../runs/assembly/run-context.js";
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
 import { messagingTools } from "../runs/tools/run-tools-messaging.js";
+import type { ToolHost } from "../runtime/pi/tools/pi-runtime-tools.js";
+import { toAgentTools } from "../runtime/pi/tools/pi-runtime-tools.js";
 import { fleetTools } from "../tools/builtin-fleet.tool-definition.js";
 import {
   helperReport,
@@ -252,6 +256,49 @@ describe("starting a background helper", () => {
         markUnread: false,
       }),
     );
+  });
+
+  it("rejects malformed attachment selections before Pi can expand them on dispatch or replay", async () => {
+    const h = harness();
+    h.ctx.run.sourceMessageId = "user-message";
+    const images = ["first", "second"].map((artifactId) => ({
+      kind: "image",
+      artifactId,
+      mimeType: "image/png",
+    }));
+    h.tx.message.findMany.mockResolvedValue([{ id: "user-message", blocks: images }]);
+    const definition = fleetTools.find((tool) => tool.name === "run_subagent")!;
+    const tool = toAgentTools([definition], { request: { botId: "bot" } } as ToolHost)[0]!;
+    const dispatch = async (selection: Record<string, unknown>) => {
+      const raw = { name: "scout", task: "inspect", ...selection };
+      const args = validateToolArguments(tool, {
+        type: "toolCall",
+        id: START.executionId,
+        name: tool.name,
+        arguments: tool.prepareArguments!(raw) as PiCall["arguments"],
+      });
+      return messagingTools.run_subagent!(h.ctx, {
+        args,
+        executionId: START.executionId,
+        effectKey: START.effectKey,
+        finish: async (value: unknown) => value,
+      } as unknown as ToolCall);
+    };
+    for (const attachment_ids of [null, "first", [null], ["first", 1], [" "], {}])
+      await expect(dispatch({ attachment_ids })).rejects.toThrow(/attachment_ids/);
+    expect(h.createRun).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(createThreadMessageInTransaction).not.toHaveBeenCalled();
+    await expect(dispatch({ attachment_ids: ["second"] })).resolves.toMatchObject({ ok: true });
+    expect(createThreadMessageInTransaction).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ blocks: [images[1]] }),
+    );
+    h.tx.run.findFirst.mockResolvedValueOnce({ sourceMessageId: "card" } as never);
+    await expect(dispatch({})).resolves.toMatchObject({ ok: true });
+    expect(h.createRun).toHaveBeenCalledOnce();
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(createThreadMessageInTransaction).toHaveBeenCalledTimes(2);
   });
 
   it.each([

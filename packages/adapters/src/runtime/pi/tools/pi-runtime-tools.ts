@@ -33,6 +33,7 @@ import {
   loginFieldLabelsArgument,
   oneTimeCodeArgument,
 } from "../../../secrets/bot-secrets.js";
+import { validHelperSelection } from "../../../tasks/helper-attachments.js";
 import { FIND_TOOL, USE_TOOL } from "../../../tools/builtin.tool-definition.js";
 import { findTools, partitionTools } from "../../../tools/builtin-tool-bridge.js";
 import { CATALOG_EXECUTE } from "../../../tools/lazy-tool-catalog.js";
@@ -341,6 +342,9 @@ function toAgentTool(
         };
       }
       if (tool.name === "run_subagent") {
+        // Pi drops optional nulls and coerces scalars. Omission would share every attachment.
+        if (!validHelperSelection(raw.attachment_ids))
+          throw new Error("attachment_ids must be an array of nonempty strings");
         return {
           name: String(raw.name ?? "helper"),
           task: String(raw.task ?? ""),
