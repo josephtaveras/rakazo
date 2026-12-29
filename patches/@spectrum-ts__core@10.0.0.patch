@@ -1,0 +1,13 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4408,2 +4407,0 @@
+-		process.off("SIGINT", handleSignal);
+-		process.off("SIGTERM", handleSignal);
+@@ -4456,6 +4453,0 @@
+-	const handleSignal = () => {
+-		setTimeout(() => process.exit(1), 3e3).unref();
+-		stopOnce().then(() => process.exit(0)).catch(() => process.exit(1));
+-	};
+-	process.on("SIGINT", handleSignal);
+-	process.on("SIGTERM", handleSignal);

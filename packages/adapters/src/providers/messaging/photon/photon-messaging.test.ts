@@ -8,10 +8,10 @@ import { messagingPlatformsFromEnv } from "../../../messaging/messaging-platform
 // routes webhooks offline; nothing here reaches Spectrum Cloud.
 const webhookSecret = "whsec_test";
 
-function createSurface() {
+function createSurface(projectId = "project-test") {
   const platforms = messagingPlatformsFromEnv(
     {
-      photonProjectId: "project-test",
+      photonProjectId: projectId,
       photonProjectSecret: "secret-test",
       photonWebhookSecret: webhookSecret,
     },
@@ -74,6 +74,25 @@ afterEach(() => {
 });
 
 describe("Photon messaging conformance", () => {
+  it("leaves termination to the host across concurrent starts and project restarts", async () => {
+    const signals = () => [process.listeners("SIGINT"), process.listeners("SIGTERM")];
+    const before = signals();
+    const a = createSurface("first").surface;
+    const b = createSurface("second").surface;
+    try {
+      await Promise.all([a.initialize(), a.initialize(), b.initialize()]);
+      expect(signals()).toEqual(before);
+      await a.stopReceiving();
+      await a.shutdown();
+      expect(signals()).toEqual(before);
+      await a.initialize();
+      expect(signals()).toEqual(before);
+    } finally {
+      await Promise.all([a.shutdown(), b.shutdown()]);
+    }
+    expect(signals()).toEqual(before);
+  });
+
   it("preserves a dedicated line in the reply thread", async () => {
     const { surface, events } = createSurface();
     const payload = delivery();

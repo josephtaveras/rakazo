@@ -7,6 +7,13 @@ copy this folder next to the lockfile, so a patch applies in production images
 too — removing one means editing `pnpm-workspace.yaml` and the lockfile
 (`pnpm patch-remove <pkg>`).
 
+## `@spectrum-ts__core@10.0.0.patch`
+
+Photon embeds Spectrum in the API and worker processes.
+Spectrum installs termination handlers per client that call `process.exit` before the host finishes draining work.
+The patch leaves signal handling to Rakazo, which stops each owned app on final disconnect.
+Remove it when the embedded SDK supports opting out and the Photon lifecycle tests pass without it.
+
 ## `dockerode@5.0.1.patch`
 
 Docker builds: a BuildKit session was closed only when a build ended cleanly, so

@@ -153,8 +153,14 @@ export class LazyPhotonAdapter implements Adapter {
   async initialize(chat: ChatInstance) {
     const adapter = await this.load();
     const streaming = this.config.pollInboundMessages && !this.config.webhookSecret;
-    await adapter.initialize(streaming ? this.retryingChat(chat) : chat);
-    if (streaming) this.startListening(adapter);
+    try {
+      await adapter.initialize(streaming ? this.retryingChat(chat) : chat);
+      if (streaming && this.implementation === adapter) this.startListening(adapter);
+    } catch (error) {
+      if (this.implementation === adapter)
+        await bestEffort("release failed Photon client", this.disconnect());
+      throw error;
+    }
   }
 
   /** The Chat instance the adapter sees while streaming: each delivery retries on failure. */
@@ -297,6 +303,15 @@ export class LazyPhotonAdapter implements Adapter {
   }
   async disconnect() {
     await this.stopPolling();
+    const pending = this.loaded;
+    if (!pending) return;
+    const adapter = await pending;
+    if (this.loaded !== pending) return;
+    this.loaded = undefined;
+    this.implementation = undefined;
+    // Photon 3.2.1 has no disconnect. Join any in-flight lazy build before stopping its app.
+    await Reflect.get(adapter, "appBuild");
+    await Reflect.get(adapter, "app")?.stop();
   }
   parseMessage(raw: unknown) {
     if (!this.implementation) throw new Error("Photon adapter is not initialized");
