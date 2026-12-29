@@ -667,9 +667,12 @@ async function memberSpaceNavigation(
       (chat) => chat.threadId,
     ),
   );
+  // A waiting bot may be waiting for someone else. Omission means a legacy server.
+  const requestCount = (chat: { threadId: string; status?: string }) =>
+    counts.get(chat.threadId) ?? (chat.status === "waiting_input" ? 0 : undefined);
   const withRequests = <T extends { threadId: string }>(chat: T) => ({
     ...chat,
-    pendingRequestCount: counts.get(chat.threadId),
+    pendingRequestCount: requestCount(chat),
   });
   const botsBySpace = partitionBySpace([...currentBots, ...inactiveBots]);
   const groupsBySpace = partitionBySpace([...currentGroups, ...inactiveGroups]);
@@ -730,7 +733,7 @@ async function memberSpaceNavigation(
           (membershipCounts.get(membership.organizationId) ?? 0) > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),
         bots: spaceBots.map((bot) => ({
-          pendingRequestCount: counts.get(bot.threadId),
+          pendingRequestCount: requestCount(bot),
           id: bot.id,
           isPrimary: bot.isPrimary,
           parentBotId: bot.parentBotId,

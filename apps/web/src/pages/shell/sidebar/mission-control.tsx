@@ -23,6 +23,10 @@ type Row = {
   pendingRequestCount?: number;
 };
 
+function legacyWait(bot: Row) {
+  return bot.status === "waiting_input" && bot.pendingRequestCount === undefined;
+}
+
 export function MissionControl({
   bots,
   openSpaceChat,
@@ -45,7 +49,7 @@ export function MissionControl({
       bot.pendingRequestCount ||
       bot.error ||
       bot.status === "failed" ||
-      bot.status === "waiting_input" ||
+      legacyWait(bot) ||
       bot.status === "waiting_takeover"
     )
       attention.push(bot);
@@ -86,7 +90,7 @@ export function MissionControl({
               ) : (
                 !bot.error &&
                 (rosterWorkStatusLabel(bot.status) ??
-                  (bot.status === "waiting_input" ? (
+                  (legacyWait(bot) ? (
                     compactRosterStatusLabel(bot.status)
                   ) : bot.status === "idle" ? (
                     <Trans>Idle</Trans>

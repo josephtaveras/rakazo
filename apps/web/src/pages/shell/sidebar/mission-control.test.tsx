@@ -76,7 +76,7 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
         <MissionControl
           openSpaceChat={open}
           bots={[
-            { ...bot, threadStatus, pendingRequestCount: ask === "direct" ? 1 : undefined },
+            { ...bot, threadStatus, pendingRequestCount: ask === "direct" ? 1 : 0 },
             { ...bot, id: "b", name: "Second", status: "queued" },
             ...(ask === "group"
               ? [
@@ -109,10 +109,18 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
     await act(async () => host.querySelector("button")!.click());
     expect(prompts()).toHaveLength(0);
     expect(document.body.textContent).not.toContain("Needs attention");
+    // The same direct run is waiting, but only its requester can answer.
+    render(null, "waiting_input");
+    expect(prompts()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("Needs attention");
     render("direct", "waiting_input");
     expect(prompts()).toHaveLength(1);
     await act(async () => prompts()[0]!.click());
     expect(open).toHaveBeenLastCalledWith("one", "/app/a");
+    await act(async () => host.querySelector("button")!.click());
+    // The ask expires or is dismissed before the run status updates.
+    render(null, "waiting_input");
+    expect(prompts()).toHaveLength(0);
   } finally {
     act(() => root.unmount());
     host.remove();
