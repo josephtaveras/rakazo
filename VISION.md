@@ -58,3 +58,32 @@ Rakazo does not promise that a trusted host computer or third-party destination 
 Implementation plans and technical documentation explain mechanics; they follow this vision and the product definition.
 A change aligns when it strengthens persistent useful work, user ownership, safe autonomy, shared product behavior, or calm interaction without weakening an explicit boundary.
 A change should be resisted when it creates mandatory lock-in, fragments the product by surface, exposes internal machinery as user burden, weakens ownership or isolation, or adds capability without a durable place in a bot's work.
+
+## SSS-tier completion criteria for this fork
+
+A release is ready for daily use when the same candidate passes all six checks below.
+Record each result as **pass**, **fail**, or **unverified**, with the candidate commit, evidence, and reviewer.
+A missing result keeps the release on hold.
+
+1. **Useful delegation.** Simple requests finish without unnecessary helpers.
+   Independent tasks can run together, queued tasks start when capacity returns, and each accepted task reaches a visible outcome.
+   The parent reconciles conflicting findings into one answer, identifies missing evidence, and never reports an incomplete audit as a pass.
+2. **Context and memory.** A representative conversation fits the supported context budget with room to answer.
+   Long conversations survive compaction and restart with the active request, decisions, permissions, and pending work intact.
+   A window too small for safe execution produces a clear refusal before any effects.
+3. **Privacy and delivery.** Tests cover two viewers, separate spaces, and nested helpers.
+   Helpers receive only authorized inputs, and an invalid attachment selection never expands access.
+   A required independent review must cover the exact content delivered.
+4. **Recovery and interaction.** Interruptions, duplicate events, and retries produce no duplicate sends or lost work.
+   Each viewer can open the exact request they can answer, and resolved or expired prompts disappear.
+   Verify the workflow across supported surfaces and document any safe fallback.
+5. **Measured improvement.** Compare pinned upstream and candidate builds on the same tasks, models, tools, and scoring rules.
+   Set sample counts and acceptable regression margins before running the comparison.
+   Report quality, failures, latency, and total tokens and cost per successful task, including helper calls, retries, and compaction.
+   Require a repeatable efficiency gain within the agreed quality, reliability, and latency limits.
+6. **Desktop readiness.** Test a matching client and backend alongside an existing installation with isolated profiles, storage, and services.
+   Verify launch, a complete task, restart, and rollback without altering existing data.
+   Reject mismatched builds and verify that the installed application still works independently.
+
+Record the release decision against the exact build with CI results, independent review, benchmark evidence, known limitations, and rollback instructions.
+Recheck affected criteria whenever the candidate changes.
