@@ -335,6 +335,7 @@ export const messagingTools: ToolHandlers = {
             .slice(0, 80) || "helper",
         role: String(args.role ?? "general"),
         resumeFrom: String(args.resume_from ?? "").trim(),
+        attachmentIds: args.attachment_ids,
         queueIfBusy: args.queue_if_busy === true,
         task: redactSecrets(String(args.task ?? "").trim(), ctx.secrets),
         instructions: redactSecrets(String(args.instructions ?? "").trim(), ctx.secrets),

@@ -136,6 +136,11 @@ export const fleetTools: ConnectorTool[] = [
           description:
             "Batch calls. Parallel work, research, planning and audits wait by default. False only to dispatch more, true to await a single helper.",
         },
+        attachment_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Copy only these turn attachments. Omit for all, [] for none.",
+        },
         queue_if_busy: {
           type: "boolean",
           description: "Queue if full. Never resend accepted work.",

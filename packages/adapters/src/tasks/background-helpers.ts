@@ -1,4 +1,5 @@
 // Modified in this fork for agent delegation, reporting and memory guidance.
+
 import type { MessageBlock } from "@rakazo/contracts";
 import {
   canonicalPiProviderId,
@@ -22,7 +23,6 @@ import {
   businessChatMember,
   changeMessageBlocks,
   createThreadMessageInTransaction,
-  loadRunSourceAttachmentMessages,
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
 } from "@rakazo/db";
@@ -52,6 +52,7 @@ import {
   SUBAGENT_DELEGATION_UNAVAILABLE,
   startedNote,
 } from "./background-helpers.prompt.js";
+import { loadHelperAttachments } from "./helper-attachments.js";
 
 const RESULT_LIMIT = 12_000;
 
@@ -236,6 +237,7 @@ export async function startBackgroundHelper(
     modelId: string;
     role?: string;
     resumeFrom?: string;
+    attachmentIds?: unknown;
     queueIfBusy?: boolean;
     thinkingLevel?: string;
     executionId: string;
@@ -398,6 +400,16 @@ export async function startBackgroundHelper(
       }
       previous = JSON.stringify({ task: prior.task, status: prior.status, report: prior.result });
     }
+    const inputs = await loadHelperAttachments(
+      tx,
+      {
+        threadId: thread.id,
+        runId,
+        sourceMessageId: run.sourceMessageId,
+      },
+      input.attachmentIds,
+    );
+    if (!inputs) return "invalid-attachments" as const;
     // Only this turn's live worker may start one, but the card is not part of the turn: a turn
     // ending settles its own helper cards as stopped, while this helper keeps working.
     await assertRunCanWriteHistory(tx, runId, { lease: runLeaseFor(deps, runId) });
@@ -444,18 +456,7 @@ export async function startBackgroundHelper(
       },
       select: { id: true },
     });
-    // The originating user's files remain available even when the parent never booted
-    // its computer. Keep the input on the helper's own history for restart and approval resume.
-    const sources = await loadRunSourceAttachmentMessages(tx, {
-      threadId: thread.id,
-      runId,
-      sourceMessageId: run.sourceMessageId,
-    });
-    // One message per source message, as they came, so the helper reads the newest one's pictures.
-    for (const source of sources) {
-      const attachments = storedMessageBlocks(source).filter(
-        (block) => block.kind === "file" || block.kind === "image",
-      );
+    for (const attachments of inputs) {
       if (!attachments.length) continue;
       const input = await createThreadMessageInTransaction(tx, {
         threadId: helperThread.id,
@@ -477,6 +478,8 @@ export async function startBackgroundHelper(
     }
     return { cardId: message.id, eventSeq: event.seq, helperRunId: helperRun.id, queued };
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
+  if (committed === "invalid-attachments")
+    return { error: "Invalid attachment selection for this turn." };
   if (committed === "missing")
     return { error: "No finished helper report available in this chat." };
   if (committed === "full") {

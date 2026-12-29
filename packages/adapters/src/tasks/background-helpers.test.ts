@@ -254,6 +254,43 @@ describe("starting a background helper", () => {
     );
   });
 
+  it.each([
+    { ids: ["second"], sent: ["second"] },
+    { ids: [], sent: [] },
+    { ids: ["first", "foreign"], sent: null },
+    { ids: "second", sent: null },
+    { ids: null, sent: null },
+  ])("restricts helper input to selected source attachments: $ids", async ({ ids, sent }) => {
+    const h = harness();
+    h.ctx.run.sourceMessageId = "user-message";
+    const images = ["first", "second", "third", "fourth"].map((artifactId) => ({
+      kind: "image",
+      artifactId,
+      mimeType: "image/png",
+    }));
+    h.tx.message.findMany.mockResolvedValue([{ id: "user-message", blocks: images }]);
+    const result = await messagingTools.run_subagent!(h.ctx, {
+      args: { name: "scout", task: "inspect", attachment_ids: ids },
+      executionId: START.executionId,
+      effectKey: START.effectKey,
+      finish: async (value: unknown) => value,
+    } as unknown as ToolCall);
+    const writes = vi
+      .mocked(createThreadMessageInTransaction)
+      .mock.calls.filter(([tx]) => Object.is(tx, h.tx));
+    if (!sent) {
+      expect(result).toMatchObject({ error: expect.any(String) });
+      expect(writes).toHaveLength(0);
+      expect(h.createRun).not.toHaveBeenCalled();
+      expect(h.enqueue).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toMatchObject({ ok: true });
+    expect(
+      writes.flatMap(([, message]) => (message.threadId === "helper-thread" ? message.blocks : [])),
+    ).toEqual(images.filter((image) => sent.includes(image.artifactId)));
+  });
+
   it("keeps each source message's pictures on a message of its own, so the newest stays last", async () => {
     const h = harness();
     h.ctx.run.sourceMessageId = "user-message";

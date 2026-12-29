@@ -349,6 +349,7 @@ function toAgentTool(
           ...(typeof raw.wait_for_results === "boolean"
             ? { wait_for_results: raw.wait_for_results }
             : {}),
+          ...(raw.attachment_ids !== undefined ? { attachment_ids: raw.attachment_ids } : {}),
           ...(raw.queue_if_busy === true ? { queue_if_busy: true } : {}),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
