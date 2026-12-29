@@ -21,6 +21,7 @@ type Row = {
   error: boolean;
   group?: boolean;
   pendingRequestCount?: number;
+  pendingRequestMessageId?: string;
 };
 
 function legacyWait(bot: Row) {
@@ -69,7 +70,9 @@ export function MissionControl({
             className="h-auto min-h-8 w-full justify-between gap-3 py-1"
             onClick={() => {
               setOpen(false);
-              openSpaceChat(bot.spaceId, bot.group ? `/app/g/${bot.id}` : `/app/${bot.id}`);
+              const path = bot.group ? `/app/g/${bot.id}` : `/app/${bot.id}`;
+              const target = bot.pendingRequestCount && bot.pendingRequestMessageId;
+              openSpaceChat(bot.spaceId, target ? `${path}?m=${encodeURIComponent(target)}` : path);
             }}
           >
             <span className="truncate">

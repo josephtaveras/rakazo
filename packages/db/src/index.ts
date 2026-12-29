@@ -131,7 +131,7 @@ export * from "./threads/thread-ask.js";
 export * from "./threads/thread-ask-batch.js";
 export {
   botRunStatuses,
-  pendingRequestCounts,
+  pendingRequestsByThread,
   primaryActiveRun,
 } from "./threads/thread-listing.js";
 export * from "./threads/thread-reads.js";

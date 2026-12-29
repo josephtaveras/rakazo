@@ -6,7 +6,7 @@ import type { PrismaClient } from "../database/client.js";
 import { createDb } from "../database/client.js";
 import { asSystem, runAsSystem, runAsTenant } from "../database/row-security.js";
 import { provisionMessagingIdentity } from "../messaging/messaging.js";
-import { pendingRequestCounts } from "./thread-listing.js";
+import { pendingRequestsByThread } from "./thread-listing.js";
 import {
   answerToolQuestion,
   expireRunToolQuestions,
@@ -103,14 +103,17 @@ describePostgres("tool questions (PostgreSQL)", () => {
 
   it("counts only live questions for the owner and visible thread", async () => {
     const counts = (viewer = userId, ids = [threadId], now = Date.now()) =>
-      pendingRequestCounts(system, viewer, ids, now);
-    expect((await counts()).get(threadId)).toBe(1);
+      pendingRequestsByThread(system, viewer, ids, now);
+    expect((await counts()).get(threadId)).toEqual({
+      pendingRequestCount: 1,
+      pendingRequestMessageId: messageId,
+    });
     const { nextMessageSeq } = await system.thread.update({
       where: { id: threadId },
       data: { nextMessageSeq: { increment: 1 } },
       select: { nextMessageSeq: true },
     });
-    await system.message.create({
+    const second = await system.message.create({
       data: {
         threadId,
         botId,
@@ -120,12 +123,18 @@ describePostgres("tool questions (PostgreSQL)", () => {
         blocks: [await card()],
       },
     });
-    expect((await counts()).get(threadId)).toBe(2);
+    expect((await counts()).get(threadId)).toEqual({
+      pendingRequestCount: 2,
+      pendingRequestMessageId: messageId,
+    });
     expect((await counts("other")).size).toBe(0);
     expect((await counts(userId, ["hidden"])).size).toBe(0);
     expect((await counts(userId, [threadId], Date.now() + 61000)).size).toBe(0);
     await answer({ action: "decline" });
-    expect((await counts()).get(threadId)).toBe(1);
+    expect((await counts()).get(threadId)).toEqual({
+      pendingRequestCount: 1,
+      pendingRequestMessageId: second.id,
+    });
   });
 
   afterAll(async () => {

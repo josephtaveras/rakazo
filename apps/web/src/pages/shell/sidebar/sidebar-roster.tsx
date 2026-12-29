@@ -799,6 +799,7 @@ export function SidebarRoster({
                 name: item.chat.name,
                 group: item.kind === "group",
                 pendingRequestCount: item.chat.pendingRequestCount,
+                pendingRequestMessageId: item.chat.pendingRequestMessageId,
                 status: item.kind === "bot" ? item.chat.status : "idle",
                 threadStatus: item.kind === "bot" ? item.chat.threadStatus : undefined,
                 origin: inbox.labels.get(item.chat.spaceId),

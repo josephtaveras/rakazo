@@ -13,14 +13,17 @@ import { Prisma } from "../database/client.js";
 import { storedMessageBlocks } from "./message-blocks.js";
 
 // Only pass threads from the viewer's roster. Helpers publish requests in their parent chat.
-export async function pendingRequestCounts(
+export async function pendingRequestsByThread(
   prisma: PrismaClient,
   userId: string,
   threadIds: string[],
   now = Date.now(),
 ) {
-  const counts = new Map<string, number>();
-  if (!threadIds.length) return counts;
+  const requests = new Map<
+    string,
+    { pendingRequestCount: number; pendingRequestMessageId: string }
+  >();
+  if (!threadIds.length) return requests;
   const runs = await prisma.run.findMany({
     where: {
       userId,
@@ -38,7 +41,7 @@ export async function pendingRequestCounts(
       sourceMessage: { select: { threadId: true } },
     },
   });
-  if (!runs.length) return counts;
+  if (!runs.length) return requests;
   const messages = await prisma.message.findMany({
     where: {
       role: "bot",
@@ -49,6 +52,7 @@ export async function pendingRequestCounts(
           run.trigger === BACKGROUND_HELPER_TRIGGER ? run.sourceMessage!.threadId : run.threadId,
       })),
     },
+    orderBy: { seq: "asc" },
     select: { id: true, runId: true, threadId: true, blocks: true },
   });
   const answerable = answerableAskMessageIds({
@@ -63,8 +67,12 @@ export async function pendingRequestCounts(
     })),
   });
   for (const { id, threadId } of messages)
-    if (answerable.has(id)) counts.set(threadId, (counts.get(threadId) ?? 0) + 1);
-  return counts;
+    if (answerable.has(id)) {
+      const request = requests.get(threadId);
+      if (request) request.pendingRequestCount++;
+      else requests.set(threadId, { pendingRequestCount: 1, pendingRequestMessageId: id });
+    }
+  return requests;
 }
 
 export const activeRunStatuses = [...ACTIVE_RUN_STATUSES];

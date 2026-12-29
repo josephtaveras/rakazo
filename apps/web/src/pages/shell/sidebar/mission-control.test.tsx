@@ -76,7 +76,12 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
         <MissionControl
           openSpaceChat={open}
           bots={[
-            { ...bot, threadStatus, pendingRequestCount: ask === "direct" ? 1 : 0 },
+            {
+              ...bot,
+              threadStatus,
+              pendingRequestCount: ask === "direct" ? 1 : 0,
+              pendingRequestMessageId: ask === "direct" ? "direct-old" : undefined,
+            },
             { ...bot, id: "b", name: "Second", status: "queued" },
             ...(ask === "group"
               ? [
@@ -86,7 +91,8 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
                     name: "Team",
                     status: "idle",
                     group: true,
-                    pendingRequestCount: 1,
+                    pendingRequestCount: 2,
+                    pendingRequestMessageId: "oldest",
                   },
                 ]
               : []),
@@ -101,10 +107,10 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
   try {
     render("group", "running");
     await act(async () => host.querySelector("button")!.click());
-    expect(prompts().map((row) => row.textContent)).toEqual(["TeamNeeds an answer"]);
+    expect(prompts().map((row) => row.textContent)).toEqual(["TeamNeeds an answer (2)"]);
     expect(document.body.textContent).toContain("FirstWorking…");
     await act(async () => prompts()[0]!.click());
-    expect(open).toHaveBeenCalledWith("one", "/app/g/g");
+    expect(open).toHaveBeenCalledWith("one", "/app/g/g?m=oldest");
     render(null, "idle");
     await act(async () => host.querySelector("button")!.click());
     expect(prompts()).toHaveLength(0);
@@ -116,7 +122,7 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
     render("direct", "waiting_input");
     expect(prompts()).toHaveLength(1);
     await act(async () => prompts()[0]!.click());
-    expect(open).toHaveBeenLastCalledWith("one", "/app/a");
+    expect(open).toHaveBeenLastCalledWith("one", "/app/a?m=direct-old");
     await act(async () => host.querySelector("button")!.click());
     // The ask expires or is dismissed before the run status updates.
     render(null, "waiting_input");

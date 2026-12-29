@@ -24,7 +24,7 @@ import {
   isSpaceOwner,
   leaveSpace,
   listSpaceMembers,
-  pendingRequestCounts,
+  pendingRequestsByThread,
   previewSpaceInvite,
   recordAuditEvent,
   removeSpaceMember,
@@ -660,7 +660,7 @@ async function memberSpaceNavigation(
   ]);
   const currentMembership = memberships.find((membership) => membership.spaceId === actor.spaceId);
   if (!currentMembership) throw new IsolationError();
-  const counts = await pendingRequestCounts(
+  const requests = await pendingRequestsByThread(
     deps.prisma,
     actor.userId,
     [...currentBots, ...inactiveBots, ...currentGroups, ...inactiveGroups].map(
@@ -668,11 +668,12 @@ async function memberSpaceNavigation(
     ),
   );
   // A waiting bot may be waiting for someone else. Omission means a legacy server.
-  const requestCount = (chat: { threadId: string; status?: string }) =>
-    counts.get(chat.threadId) ?? (chat.status === "waiting_input" ? 0 : undefined);
+  const requestFields = (chat: { threadId: string; status?: string }) =>
+    requests.get(chat.threadId) ??
+    (chat.status === "waiting_input" ? { pendingRequestCount: 0 } : {});
   const withRequests = <T extends { threadId: string }>(chat: T) => ({
     ...chat,
-    pendingRequestCount: requestCount(chat),
+    ...requestFields(chat),
   });
   const botsBySpace = partitionBySpace([...currentBots, ...inactiveBots]);
   const groupsBySpace = partitionBySpace([...currentGroups, ...inactiveGroups]);
@@ -733,7 +734,7 @@ async function memberSpaceNavigation(
           (membershipCounts.get(membership.organizationId) ?? 0) > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),
         bots: spaceBots.map((bot) => ({
-          pendingRequestCount: requestCount(bot),
+          ...requestFields(bot),
           id: bot.id,
           isPrimary: bot.isPrimary,
           parentBotId: bot.parentBotId,
@@ -758,7 +759,7 @@ async function memberSpaceNavigation(
           canManageAccess: bot.canManageAccess,
         })),
         groups: spaceGroups.map((group) => ({
-          pendingRequestCount: counts.get(group.threadId),
+          ...requests.get(group.threadId),
           id: group.id,
           spaceId: group.spaceId,
           name: group.name,
