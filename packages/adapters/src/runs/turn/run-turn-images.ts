@@ -14,6 +14,7 @@ import type { AssemblyTiming } from "../assembly/assembly-timing.js";
 import { loadReplyContext } from "../assembly/reply-context.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import {
+  helperAttachmentIndex,
   STEERING_ATTACHMENT_UNAVAILABLE,
   unavailableImageMarker,
 } from "./run-turn-images.prompt.js";
@@ -374,6 +375,7 @@ export async function claimRunSteering(
     messageId?: string;
     hasImages: boolean;
     computerAvailable?: boolean;
+    canDelegate?: boolean;
     resumeAnswerReplyContexts?: ReadonlyMap<string, string>;
   },
 ): Promise<AgentSteeringMessage[]> {
@@ -406,6 +408,7 @@ export async function claimRunSteering(
             ? textWithoutQuoteComments(item.text, reply?.quotes)
             : undefined,
           filesInstruction,
+          currentTurn.canDelegate ? helperAttachmentIndex(item.blocks) : undefined,
           unavailableInstruction,
         ]
           .filter(Boolean)

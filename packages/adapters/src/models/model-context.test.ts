@@ -1,6 +1,7 @@
 import { MODEL_CONTEXT_TOO_SMALL_ERROR } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import { selectBuiltinToolsForRun } from "../runs/tools/run-tool-selection.js";
+import { helperAttachmentIndex } from "../runs/turn/run-turn-images.prompt.js";
 import { selectContext } from "../runtime/context/context-selection.js";
 import { resolveCompletionMaxTokens } from "../runtime/pi/pi-runtime-limits.js";
 
@@ -46,6 +47,28 @@ describe("model context budget", () => {
     expect(selected.messages).toHaveLength(1);
     expect(selected.estimatedInputTokens).toBeLessThan(budget.contextWindow - budget.outputReserve);
   });
+
+  it.each([2, 4, 8])(
+    "fits the labels for %i selectable attachments without their binary data",
+    (count) => {
+      const files = Array.from({ length: count }, (_, i) => ({
+        kind: "image" as const,
+        artifactId: `00000000-0000-4000-8000-00000000000${i}`,
+        name: `photo-${i}.png`,
+        mimeType: "image/png",
+      }));
+      const index = helperAttachmentIndex(files);
+      for (const file of files) expect(index).toContain(file.artifactId);
+      const budget = typicalBotBudget(32_768);
+      const selected = selectContext(
+        [{ role: "user", content: `Do you have gluten-free cakes this weekend?\n\n${index}` }],
+        { budget, strategy: "current" },
+      );
+      expect(selected.estimatedInputTokens).toBeLessThan(
+        budget.contextWindow - budget.outputReserve,
+      );
+    },
+  );
 
   it("still refuses an 8k window the same tools cannot fit", () => {
     expect(() =>

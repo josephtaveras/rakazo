@@ -10,17 +10,17 @@ const scheduleCreateProperties = {
   prompt: {
     type: "string",
     description:
-      "Write standalone steps: data, actions, report. Prefer named connected tools, otherwise specify browser steps. Keep all standing preferences and swap/skip rules. Make temporary decisions conditional, e.g. skip an item only if out of stock.",
+      "Standalone data, actions and report. Prefer named tools, else browser steps. Keep preferences and swap/skip rules. Make temporary choices conditional.",
   },
-  timezone: { type: "string", description: "IANA timezone (default: the user's timezone)." },
+  timezone: { type: "string", description: "IANA zone (default user's)." },
   sendToMessagingApp: {
     type: "boolean",
-    description: "Also send final replies to the owner's linked messaging app (default on).",
+    description: "Send final replies to owner's linked messaging app (default on).",
   },
   inChat: {
     type: "boolean",
     description:
-      "False for reminders and independent jobs: run on time with recent messages and prior results. True only to continue work in this chat, which waits for the current turn.",
+      "False for reminders or independent jobs on time with recent messages and prior results. True continues this chat after the turn.",
   },
 };
 
@@ -118,7 +118,7 @@ const optionalRoutineEvents = { anyOf: [routineEventsSpec, ...blankScheduleTimin
 const startAtSpec = {
   type: "string",
   description:
-    "ISO date or datetime a repeating schedule starts; the first run is the first match at or after it. Without an offset, read in timezone. If you already did this period's work yourself, set startAt so the first run does not repeat it.",
+    "ISO date/time in timezone unless offset. First match on or after this. Skip work already done this period.",
 };
 
 const endAtDescription =

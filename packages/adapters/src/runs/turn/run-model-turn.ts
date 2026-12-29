@@ -586,6 +586,7 @@ function modelTurnRequest(
         {
           messageId: currentTurnMessage?.id,
           hasImages: Boolean(currentTurnImages?.length),
+          canDelegate: tools.some((tool) => tool.name === "run_subagent"),
           computerAvailable: turn.computer.computerAvailable,
           resumeAnswerReplyContexts,
         },

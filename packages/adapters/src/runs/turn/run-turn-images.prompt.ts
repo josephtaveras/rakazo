@@ -8,7 +8,7 @@ export const STEERING_ATTACHMENT_UNAVAILABLE = TURN_ATTACHMENT_UNAVAILABLE;
 
 export function helperAttachmentIndex(blocks: MessageBlock[] | undefined) {
   const files = blocks?.filter((block) => block.kind === "file" || block.kind === "image");
-  if (!files || files.length < 2) return "";
+  if (!files?.length) return "";
   return (
     "run_subagent attachment_ids (in order): " +
     JSON.stringify(files.map((file) => [file.artifactId, file.name || file.kind]))
