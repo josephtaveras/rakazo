@@ -1,0 +1,24 @@
+name: Validate integration candidate
+on:
+  push:
+    branches: [rakazo/validate-enhanced-6877c3bfee]
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'josephtaveras/rakazo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: 6877c3bfeee72ff2eeb8570007d63f4eedce4be1
+          persist-credentials: false
+      - name: Verify candidate
+        run: test "$(git rev-parse HEAD)" = 6877c3bfeee72ff2eeb8570007d63f4eedce4be1
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm checks
+      - run: pnpm check
+      - run: pnpm lint
+      - run: pnpm --filter @rakazo/adapters test
+      - run: pnpm --filter @rakazo/desktop test
