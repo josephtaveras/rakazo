@@ -408,7 +408,7 @@ export async function claimRunSteering(
             ? textWithoutQuoteComments(item.text, reply?.quotes)
             : undefined,
           filesInstruction,
-          currentTurn.canDelegate ? helperAttachmentIndex(item.blocks) : undefined,
+          currentTurn.canDelegate ? helperAttachmentIndex(item.blocks, files) : undefined,
           unavailableInstruction,
         ]
           .filter(Boolean)

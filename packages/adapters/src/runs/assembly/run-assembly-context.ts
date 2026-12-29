@@ -438,7 +438,7 @@ export async function buildTurnPrompt(
     routinePrompt ?? task.prompt,
     attachedFilesPrompt,
     tools.some((tool) => tool.name === "run_subagent")
-      ? helperAttachmentIndex(turnBlocks)
+      ? helperAttachmentIndex(turnBlocks, parts.computer.currentTurnFiles)
       : undefined,
     missingImagesInstruction,
   ]

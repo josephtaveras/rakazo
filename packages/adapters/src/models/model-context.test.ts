@@ -1,9 +1,10 @@
-import { MODEL_CONTEXT_TOO_SMALL_ERROR } from "@rakazo/core";
+import { attachmentComputerPath, MODEL_CONTEXT_TOO_SMALL_ERROR } from "@rakazo/core";
 import { describe, expect, it } from "vitest";
 import { selectBuiltinToolsForRun } from "../runs/tools/run-tool-selection.js";
 import { helperAttachmentIndex } from "../runs/turn/run-turn-images.prompt.js";
 import { selectContext } from "../runtime/context/context-selection.js";
 import { resolveCompletionMaxTokens } from "../runtime/pi/pi-runtime-limits.js";
+import { currentTurnFilesInstruction } from "../storage/thread-artifacts.prompt.js";
 
 const instructions = [
   "You are a helpful assistant for a small bakery. Answer customer questions about opening hours, prices, allergens and custom cake orders. Keep replies short and friendly, and never promise a delivery time you cannot confirm.",
@@ -69,6 +70,32 @@ describe("model context budget", () => {
       );
     },
   );
+
+  it("fits paths and helper selections together for six attachments in 32k", () => {
+    const files = Array.from({ length: 6 }, (_, i) => {
+      const artifactId = `00000000-0000-4000-8000-00000000000${i}`;
+      return {
+        kind: "image" as const,
+        artifactId,
+        name: `photo-${i}.png`,
+        mimeType: "image/png",
+        size: 12345,
+        path: attachmentComputerPath(artifactId, "image/png"),
+      };
+    });
+    const content = [
+      "Do you have gluten-free cakes this weekend?",
+      currentTurnFilesInstruction(files),
+      helperAttachmentIndex(files, files),
+    ].join("\n\n");
+    const budget = typicalBotBudget(32_768);
+    const selected = selectContext([{ role: "user", content }], { budget, strategy: "current" });
+    expect(selected.estimatedInputTokens).toBeLessThan(budget.contextWindow - budget.outputReserve);
+    for (const file of files) {
+      expect(content).toContain(file.path);
+      expect(content.split(file.artifactId)).toHaveLength(2);
+    }
+  });
 
   it("still refuses an 8k window the same tools cannot fit", () => {
     expect(() =>
