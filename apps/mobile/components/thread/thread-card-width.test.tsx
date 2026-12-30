@@ -1243,6 +1243,7 @@ describe("thread cards", () => {
           name: "writer",
           task: longQuestion,
           status: "completed",
+          durationMs: 2500,
           result: "A long report",
         },
       ],
@@ -1255,7 +1256,7 @@ describe("thread cards", () => {
     );
     const card = () => container.querySelector("button[aria-expanded]");
     expect(container.querySelector("[data-symbol='chevron.down']")).not.toBeNull();
-    expect(container.textContent).toContain("Completed");
+    expect(container.textContent).toContain("Completed · 2.5s");
     act(() => card()?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
     expect(onLongPress).toHaveBeenCalled();
     const task = () =>

@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import type { MessageBlock, ThreadMessage } from "@rakazo/contracts";
-import { helperCardState, toolNameFromLabel } from "@rakazo/core";
+import { formatCompactDuration, helperCardState, toolNameFromLabel } from "@rakazo/core";
 
 /** Calls are recorded when they start. Name the last step without claiming it succeeded. */
 export function workingFallback(
@@ -38,6 +38,12 @@ export function workingFallback(
 
 export function helperStatusLabel(block: Extract<MessageBlock, { kind: "subagent" }>) {
   if (block.status === "running") return block.queued ? t`Queued` : t`Running`;
+  const label = helperOutcomeLabel(block);
+  const duration = formatCompactDuration(block.durationMs);
+  return duration ? `${label} · ${duration}` : label;
+}
+
+function helperOutcomeLabel(block: Extract<MessageBlock, { kind: "subagent" }>) {
   if (block.status === "failed") return helperCardState(block).stopped ? t`Stopped` : t`Failed`;
   switch (block.report?.outcome) {
     case "blocked":

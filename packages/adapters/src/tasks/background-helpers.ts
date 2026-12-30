@@ -693,7 +693,7 @@ export async function returnHelperOutcome(
   const committed = await deps.prisma.$transaction(async (tx) => {
     // Same lock order as clearing chat (and the cloud-agent wake): thread first.
     if (source) await tx.$queryRaw`SELECT id FROM threads WHERE id = ${source.threadId} FOR UPDATE`;
-    const claimed = await tx.run.updateMany({
+    const [claimed] = await tx.run.updateManyAndReturn({
       where: {
         id: run.id,
         trigger: BACKGROUND_HELPER_TRIGGER,
@@ -701,8 +701,14 @@ export async function returnHelperOutcome(
         botOutcomeReturnedAt: null,
       },
       data: { botOutcomeReturnedAt: new Date() },
+      select: { startedAt: true, completedAt: true },
     });
-    if (claimed.count !== 1 || !source || !run.sourceMessageId) return null;
+    if (!claimed || !source || !run.sourceMessageId) return null;
+    const { startedAt, completedAt } = claimed;
+    const durationMs =
+      startedAt && completedAt && completedAt >= startedAt
+        ? completedAt.getTime() - startedAt.getTime()
+        : undefined;
     const card = await tx.message.findFirst({
       where: { id: run.sourceMessageId, threadId: source.threadId },
       select: {
@@ -780,6 +786,7 @@ export async function returnHelperOutcome(
         ...(report ? { report } : {}),
         status: outcome.status === "completed" ? "completed" : "failed",
         ...detail,
+        durationMs,
         queued: undefined,
         progress: undefined,
         result,

@@ -172,6 +172,24 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   };
   const chart: MessageBlock = { kind: "chart", name: "Results", spec: {}, data: [] };
 
+  it.each([null, 0, 2500, -1])(
+    "settles elapsed time from start to finish for %s ms",
+    async (ms) => {
+      const me = await provision("elapsed");
+      const h = await helper(me, me.threadId);
+      const completedAt = new Date(h.run.createdAt.getTime() + 60_000);
+      const startedAt = ms === null ? null : new Date(completedAt.getTime() - ms);
+      await system.run.update({ where: { id: h.run.id }, data: { startedAt, completedAt } });
+      await finish(h, "stopped");
+      const card = await system.message.findUniqueOrThrow({
+        where: { id: h.run.sourceMessageId! },
+      });
+      const block = storedMessageBlocks(card).find((item) => item.kind === "subagent");
+      expect(block).toBeDefined();
+      expect(block?.durationMs).toBe(ms === null || ms < 0 ? undefined : ms);
+    },
+  );
+
   it.each(["blocked", "completed", "completed_with_caveats"])(
     "binds %s review to the exact inspected file and originating task",
     async (outcome) => {

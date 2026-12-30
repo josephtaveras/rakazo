@@ -40,6 +40,12 @@ const finished = {
 };
 
 describe("SubagentCard", () => {
+  it("distinguishes a measured zero from missing elapsed time", () => {
+    const card = mountCard({ ...finished, durationMs: 0 });
+    expect(card.toggle()?.textContent).toBe("writerCompleted · 0ms");
+    card.unmount();
+  });
+
   it("keeps a queued helper stoppable without showing active work", () => {
     const card = mountCard({ ...finished, status: "running", queued: true }, async () => {});
     expect(card.toggle()?.textContent).toBe("writerQueued");
