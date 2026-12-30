@@ -38,6 +38,7 @@ export const GroupSchema = z.object({
   archivedAt: z.string().nullable(),
   members: z.array(GroupMemberSchema),
   threadId: Id,
+  pendingRequestAt: z.number().int().optional(),
   pendingRequestMessageId: Id.optional(),
   pendingRequestCount: z.number().int().positive().optional(),
   preview: z.string(),

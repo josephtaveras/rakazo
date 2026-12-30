@@ -21,8 +21,14 @@ type Row = {
   error: boolean;
   group?: boolean;
   pendingRequestCount?: number;
+  pendingRequestAt?: number;
   pendingRequestMessageId?: string;
 };
+
+function requestPriority(bot: Row) {
+  if (!bot.pendingRequestCount || !bot.pendingRequestMessageId) return Number.MAX_SAFE_INTEGER;
+  return bot.pendingRequestAt ?? Number.MAX_SAFE_INTEGER - 1;
+}
 
 function legacyWait(bot: Row) {
   return bot.status === "waiting_input" && bot.pendingRequestCount === undefined;
@@ -57,6 +63,7 @@ export function MissionControl({
     else if (rosterWorkStatusLabel(bot.status)) working.push(bot);
     else other.push(bot);
   }
+  attention.sort((a, b) => requestPriority(a) - requestPriority(b));
   const section = (rows: Row[], title: React.ReactNode) =>
     rows.length ? (
       <section>

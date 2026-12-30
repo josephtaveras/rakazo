@@ -102,11 +102,13 @@ describePostgres("tool questions (PostgreSQL)", () => {
   });
 
   it("counts only live questions for the owner and visible thread", async () => {
+    const first = await system.message.findUniqueOrThrow({ where: { id: messageId } });
     const counts = (viewer = userId, ids = [threadId], now = Date.now()) =>
       pendingRequestsByThread(system, viewer, ids, now);
     expect((await counts()).get(threadId)).toEqual({
       pendingRequestCount: 1,
       pendingRequestMessageId: messageId,
+      pendingRequestAt: first.createdAt.getTime(),
     });
     const { nextMessageSeq } = await system.thread.update({
       where: { id: threadId },
@@ -120,21 +122,35 @@ describePostgres("tool questions (PostgreSQL)", () => {
         runId,
         seq: nextMessageSeq - 1,
         role: "bot",
+        createdAt: first.createdAt,
         blocks: [await card()],
       },
     });
     expect((await counts()).get(threadId)).toEqual({
       pendingRequestCount: 2,
       pendingRequestMessageId: messageId,
+      pendingRequestAt: first.createdAt.getTime(),
     });
     expect((await counts("other")).size).toBe(0);
     expect((await counts(userId, ["hidden"])).size).toBe(0);
     expect((await counts(userId, [threadId], Date.now() + 61000)).size).toBe(0);
-    await answer({ action: "decline" });
+    const earlier = new Date(first.createdAt.getTime() - 1000);
+    await system.message.update({ where: { id: second.id }, data: { createdAt: earlier } });
+    expect((await counts()).get(threadId)).toEqual({
+      pendingRequestCount: 2,
+      pendingRequestMessageId: second.id,
+      pendingRequestAt: earlier.getTime(),
+    });
+    await asOwner(() =>
+      answerToolQuestion(prisma, { ...ref(), messageId: second.id, userId, action: "decline" }),
+    );
     expect((await counts()).get(threadId)).toEqual({
       pendingRequestCount: 1,
-      pendingRequestMessageId: second.id,
+      pendingRequestMessageId: messageId,
+      pendingRequestAt: first.createdAt.getTime(),
     });
+    await answer({ action: "decline" });
+    expect((await counts()).size).toBe(0);
   });
 
   afterAll(async () => {

@@ -133,3 +133,69 @@ it("routes a shared wait to the viewer's actionable chat without a duplicate bot
     vi.unstubAllGlobals();
   }
 });
+
+it("puts the oldest actionable target first across spaces and preserves ties", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  const row = { spaceId: "one", status: "idle", error: false };
+  const ask = {
+    ...row,
+    pendingRequestCount: 1,
+    pendingRequestMessageId: "new",
+    pendingRequestAt: 200,
+  };
+  const render = (oldest: boolean) =>
+    act(() =>
+      root.render(
+        <MissionControl
+          openSpaceChat={open}
+          bots={[
+            { ...row, id: "e", name: "Error bot", error: true },
+            { ...ask, id: "a", name: "First" },
+            { ...ask, id: "b", name: "Second", pendingRequestMessageId: "tie" },
+            {
+              ...ask,
+              id: "c",
+              name: "Legacy",
+              pendingRequestAt: undefined,
+              pendingRequestMessageId: "legacy",
+            },
+            {
+              ...ask,
+              id: "d",
+              name: "Team",
+              group: true,
+              spaceId: "two",
+              pendingRequestMessageId: oldest ? "old/id" : "later",
+              pendingRequestAt: oldest ? 100 : 300,
+            },
+          ]}
+        />,
+      ),
+    );
+  try {
+    render(true);
+    await act(async () => host.querySelector("button")!.click());
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>("section button"));
+    expect(rows.map((item) => item.firstElementChild?.textContent)).toEqual([
+      "Team",
+      "First",
+      "Second",
+      "Legacy",
+      "Error bot",
+    ]);
+    await act(async () => rows[0]!.click());
+    expect(open).toHaveBeenCalledWith("two", "/app/g/d?m=old%2Fid");
+    render(false);
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>("section button")!.click());
+    expect(open).toHaveBeenLastCalledWith("one", "/app/a?m=new");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -800,6 +800,7 @@ export function SidebarRoster({
                 spaceId: item.chat.spaceId,
                 name: item.chat.name,
                 group: item.kind === "group",
+                pendingRequestAt: item.chat.pendingRequestAt,
                 pendingRequestCount: item.chat.pendingRequestCount,
                 pendingRequestMessageId: item.chat.pendingRequestMessageId,
                 status: item.kind === "bot" ? item.chat.status : "idle",

@@ -120,6 +120,7 @@ export const BotSchema = z.object({
   preview: z.string(),
   status: z.string(),
   threadStatus: z.string().optional(),
+  pendingRequestAt: z.number().int().optional(),
   pendingRequestMessageId: Id.optional(),
   pendingRequestCount: z.number().int().nonnegative().optional(),
   runErrorId: Id.nullable().default(null),

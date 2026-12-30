@@ -22,7 +22,7 @@ export async function pendingRequestsByThread(
 ) {
   const requests = new Map<
     string,
-    { pendingRequestCount: number; pendingRequestMessageId: string }
+    { pendingRequestCount: number; pendingRequestMessageId: string; pendingRequestAt: number }
   >();
   if (!threadIds.length) return requests;
   const runs = await prisma.run.findMany({
@@ -53,8 +53,8 @@ export async function pendingRequestsByThread(
           run.trigger === BACKGROUND_HELPER_TRIGGER ? run.sourceMessage!.threadId : run.threadId,
       })),
     },
-    orderBy: { seq: "asc" },
-    select: { id: true, runId: true, threadId: true, blocks: true },
+    orderBy: [{ createdAt: "asc" }, { seq: "asc" }],
+    select: { id: true, runId: true, threadId: true, blocks: true, createdAt: true },
   });
   const answerable = answerableAskMessageIds({
     activeRuns: runs,
@@ -67,11 +67,16 @@ export async function pendingRequestsByThread(
       ),
     })),
   });
-  for (const { id, threadId } of messages)
+  for (const { id, threadId, createdAt } of messages)
     if (answerable.has(id)) {
       const request = requests.get(threadId);
       if (request) request.pendingRequestCount++;
-      else requests.set(threadId, { pendingRequestCount: 1, pendingRequestMessageId: id });
+      else
+        requests.set(threadId, {
+          pendingRequestCount: 1,
+          pendingRequestMessageId: id,
+          pendingRequestAt: createdAt.getTime(),
+        });
     }
   return requests;
 }
