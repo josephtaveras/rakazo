@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown, LinkifiedText } from "@rakazo/chat-ui/web";
 import type { ThreadMessage } from "@rakazo/contracts";
 import { helperCardState } from "@rakazo/core";
-import { helperStatusLabel } from "@rakazo/i18n/working-label";
+import { helperStatusLabel, helperUsageLabel } from "@rakazo/i18n/working-label";
 import { Button, Spinner } from "@rakazo/ui-web";
 import { ChevronRight, GitBranch, Square } from "lucide-react";
 import { createContext, use, useState } from "react";
@@ -27,6 +27,7 @@ export function HelperStatus({ block }: { block: SubagentBlock }) {
 
 export function HelperDetails({ block }: { block: SubagentBlock }) {
   const { body } = helperCardState(block);
+  const usage = helperUsageLabel(block);
   const showActivity = toolActivityPreference.use();
   return (
     <div className="flex flex-col gap-2">
@@ -35,6 +36,7 @@ export function HelperDetails({ block }: { block: SubagentBlock }) {
           <LinkifiedText>{block.task}</LinkifiedText>
         </ChatBubble>
       </div>
+      {usage ? <span className="text-xs text-muted-foreground">{usage}</span> : null}
       {showActivity && block.activity?.length ? (
         <StandaloneToolActivity
           live={false}

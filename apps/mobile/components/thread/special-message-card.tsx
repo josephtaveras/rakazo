@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown, useNativeLinkConfirm } from "@rakazo/chat-ui/native";
 import type { MessageBlock, RpcInput } from "@rakazo/contracts";
 import { cloudAgentHttpsUrl, helperCardState, displayName as safeDisplayName } from "@rakazo/core";
-import { helperStatusLabel } from "@rakazo/i18n/working-label";
+import { helperStatusLabel, helperUsageLabel } from "@rakazo/i18n/working-label";
 import { typeScale } from "@rakazo/ui-tokens";
 import { useEffect, useRef, useState } from "react";
 import type { ViewInstance } from "react-native";
@@ -93,6 +93,7 @@ function HelperMessageCard({
   });
   const running = special.status === "running";
   const { failed, body } = helperCardState(special);
+  const usage = subagentOpen && helperUsageLabel(special);
   return (
     <Pressable
       {...actionProps}
@@ -206,6 +207,18 @@ function HelperMessageCard({
           style={{ marginHorizontal: 16, marginBottom: 14 }}
           onPress={() => stop.run(stopHelper)}
         />
+      ) : null}
+      {usage ? (
+        <Text
+          style={{
+            color: tokens.mutedForeground,
+            paddingHorizontal: 16,
+            paddingBottom: 14,
+            ...typeScale.caption,
+          }}
+        >
+          {usage}
+        </Text>
       ) : null}
       {subagentOpen && special.activity?.length ? (
         <View style={{ paddingHorizontal: 16, paddingBottom: 14, gap: 4 }}>

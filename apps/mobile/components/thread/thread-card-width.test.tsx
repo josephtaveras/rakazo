@@ -1244,6 +1244,8 @@ describe("thread cards", () => {
           task: longQuestion,
           status: "completed",
           durationMs: 2500,
+          modelLabels: ["Alpha"],
+          totalTokens: 24,
           result: "A long report",
         },
       ],
@@ -1263,11 +1265,13 @@ describe("thread cards", () => {
       [...container.querySelectorAll("span")].find((span) => span.textContent === longQuestion);
     expect(card()?.getAttribute("aria-expanded")).toBe("false");
     expect(task()?.getAttribute("data-number-of-lines")).toBe("1");
+    expect(container.textContent).not.toContain("tokens");
     expect(container.textContent).not.toContain("A long report");
 
     act(() => (card() as HTMLElement).click());
     expect(card()?.getAttribute("aria-expanded")).toBe("true");
     expect(task()?.hasAttribute("data-number-of-lines")).toBe(false);
+    expect(container.textContent).toContain("Alpha · 24 tokens");
     expect(container.textContent).toContain("A long report");
 
     onLongPress.mockClear();

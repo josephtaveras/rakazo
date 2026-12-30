@@ -91,9 +91,16 @@ describe("SubagentCard", () => {
   });
 
   it("opens to the full task and result, and folds again", async () => {
-    const card = mountCard({ ...finished, agentId: "agent-toggle" });
+    const card = mountCard({
+      ...finished,
+      agentId: "agent-toggle",
+      modelLabels: ["Alpha", "Beta"],
+      totalTokens: 0,
+    });
+    expect(card.get("subagent-card")?.textContent).not.toContain("tokens");
     card.click();
     expect(card.toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(card.get("subagent-card")?.textContent).toContain("Alpha, Beta · 0 tokens");
     expect(card.get("subagent-task")?.textContent).toBe("A long brief");
     expect(card.get("subagent-body")?.textContent).toBe("A long report");
 

@@ -1,4 +1,4 @@
-import { t } from "@lingui/core/macro";
+import { plural, t } from "@lingui/core/macro";
 import type { MessageBlock, ThreadMessage } from "@rakazo/contracts";
 import { formatCompactDuration, helperCardState, toolNameFromLabel } from "@rakazo/core";
 
@@ -34,6 +34,17 @@ export function workingFallback(
     default:
       return t`Putting it together`;
   }
+}
+
+export function helperUsageLabel(block: Extract<MessageBlock, { kind: "subagent" }>) {
+  if (block.status === "running") return "";
+  const tokens = block.totalTokens;
+  return [
+    block.modelLabels?.join(", "),
+    tokens == null ? null : plural(tokens, { one: "# token", other: "# tokens" }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function helperStatusLabel(block: Extract<MessageBlock, { kind: "subagent" }>) {

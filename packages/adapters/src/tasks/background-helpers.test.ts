@@ -698,14 +698,22 @@ describe("specialist reports", () => {
   });
 });
 
+const sharedThread = { memberUserId: null, memberBotId: null, groupId: null };
+
 describe("returning a helper's outcome", () => {
   it("waits for the chat's lock with the thread-lock budget", async () => {
     const tx = {
       $queryRaw: vi.fn(async () => []),
-      run: { updateMany: vi.fn(async () => ({ count: 0 })) },
+      run: { updateManyAndReturn: vi.fn(async () => []) },
     };
     const prisma = {
-      message: { findUnique: vi.fn(async () => ({ threadId: "chat" })) },
+      message: {
+        findUnique: vi.fn(async () => ({
+          threadId: "chat",
+          thread: sharedThread,
+          createdAt: new Date(0),
+        })),
+      },
       $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     };
     const run = { id: "helper-run", spaceId: "space", botId: "bot", userId: "user" };
@@ -729,7 +737,7 @@ describe("passing a helper's result back in a shared space", () => {
       $queryRaw: vi.fn(async () => []),
       run: {
         findUnique: vi.fn(async () => null),
-        updateMany: vi.fn(async () => ({ count: 1 })),
+        updateManyAndReturn: vi.fn(async () => [{ startedAt: null, completedAt: null }]),
         create: createRun,
       },
       message: {
@@ -738,6 +746,7 @@ describe("passing a helper's result back in a shared space", () => {
         ),
         findFirst: vi.fn(async () => ({
           id: "card",
+          thread: sharedThread,
           threadId: "chat",
           blocks: [
             { kind: "subagent", agentId: "call-1", name: "scout", task: "t", status: "running" },
@@ -760,7 +769,13 @@ describe("passing a helper's result back in a shared space", () => {
       steeringMessage: { updateMany: vi.fn(async () => ({ count: 0 })) },
     };
     const prisma = {
-      message: { findUnique: vi.fn(async () => ({ threadId: "chat" })) },
+      message: {
+        findUnique: vi.fn(async () => ({
+          threadId: "chat",
+          thread: sharedThread,
+          createdAt: new Date(0),
+        })),
+      },
       $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     };
     const enqueue = vi.fn(async () => undefined);

@@ -53,6 +53,7 @@ import {
   startedNote,
 } from "./background-helpers.prompt.js";
 import { loadHelperAttachments } from "./helper-attachments.js";
+import { helperSource, privateHelperThread } from "./helper-usage.js";
 
 const RESULT_LIMIT = 12_000;
 
@@ -685,10 +686,7 @@ export async function returnHelperOutcome(
 ) {
   // The card's chat, read first so the lock below can come before any other row.
   const source = run.sourceMessageId
-    ? await deps.prisma.message.findUnique({
-        where: { id: run.sourceMessageId },
-        select: { threadId: true },
-      })
+    ? await helperSource(deps.prisma, run, run.sourceMessageId)
     : null;
   const committed = await deps.prisma.$transaction(async (tx) => {
     // Same lock order as clearing chat (and the cloud-agent wake): thread first.
@@ -718,6 +716,7 @@ export async function returnHelperOutcome(
         thread: {
           select: {
             groupId: true,
+            memberBotId: true,
             memberUserId: true,
             externalConversation: { select: { workspaceId: true, userId: true } },
             group: {
@@ -787,6 +786,7 @@ export async function returnHelperOutcome(
         status: outcome.status === "completed" ? "completed" : "failed",
         ...detail,
         durationMs,
+        ...(privateHelperThread(card.thread, run) ? source.usage : undefined),
         queued: undefined,
         progress: undefined,
         result,

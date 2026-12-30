@@ -405,6 +405,8 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     kind: z.literal("subagent"),
     role: HelperRole.optional(),
     report: HelperReport.optional(),
+    modelLabels: z.array(z.string()).optional(),
+    totalTokens: z.number().int().nonnegative().optional(),
     durationMs: z.number().int().nonnegative().optional(),
     // Older clients still treat an accepted helper as stoppable.
     queued: z.literal(true).optional(),

@@ -8,16 +8,20 @@ import { MCP_APP_MIME_TYPE } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER } from "@rakazo/core";
 import {
   asSystem,
+  assertThreadVisible,
   createDb,
   createThreadEvents,
   createThreadMessage,
+  ensureMemberThread,
   provisionMessagingIdentity,
   runAsSystem,
+  runAsTenant,
   storedMessageBlocks,
 } from "@rakazo/db";
 import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { fileTools } from "../runs/tools/run-tools-files.js";
+import { listPiCatalog } from "../runtime/pi/models/pi-models.js";
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
 import { storeMcpAppHtml } from "../storage/thread-artifacts.js";
 import { helperBatchReady, returnHelperOutcome } from "./background-helpers.js";
@@ -86,7 +90,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
           sourceMessageId: card.id,
         },
       });
-      return { run, threadId: thread.id };
+      return { run, threadId: thread.id, parentThreadId };
     });
   }
 
@@ -171,6 +175,164 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
     items: [{ title: "Kettle", images: ["https://images.example.test/kettle.png"] }],
   };
   const chart: MessageBlock = { kind: "chart", name: "Results", spec: {}, data: [] };
+
+  async function savedHelper(h: Awaited<ReturnType<typeof helper>>) {
+    const card = await system.message.findUniqueOrThrow({ where: { id: h.run.sourceMessageId! } });
+    return storedMessageBlocks(card).find((item) => item.kind === "subagent");
+  }
+
+  async function updates(h: Awaited<ReturnType<typeof helper>>) {
+    return system.event.findMany({
+      where: { threadId: h.parentThreadId, type: "thread.message.updated" },
+      select: { payload: true },
+    });
+  }
+
+  it.each(["completed", "stopped"] as const)(
+    "settles %s once despite a usage read failure",
+    async (status) => {
+      const me = await provision("usage-failure");
+      const h = await helper(me, await ensureMemberThread(system, me));
+      await system.run.update({
+        where: { id: h.run.id },
+        data: { status: status === "stopped" ? "cancelled" : "completed" },
+      });
+      const fail = vi.fn(() => {
+        throw new Error("test usage read failure");
+      });
+      const prisma = db.prisma.$extends({ query: { usageRecord: { findMany: fail } } });
+      await runAsSystem("helper usage fixture", async () => {
+        for (let i = 0; i < 2; i++)
+          await returnHelperOutcome(
+            { prisma, events: { notify: vi.fn(async () => undefined) } } as never,
+            h.run,
+            { status, text: "done" },
+          );
+      });
+      expect(fail).toHaveBeenCalled();
+      expect(await savedHelper(h)).toMatchObject({
+        status: status === "stopped" ? "failed" : "completed",
+      });
+      const events = await updates(h);
+      expect(events).toHaveLength(1);
+      expect(JSON.stringify(events)).not.toContain("totalTokens");
+      expect(await system.run.count({ where: { delegatedFromRunId: h.run.id } })).toBe(
+        status === "stopped" ? 0 : 1,
+      );
+    },
+  );
+
+  it("omits private usage on a space-visible bot thread even for its creator", async () => {
+    const me = await provision("helper-space");
+    const h = await helper(me, me.threadId);
+    await system.usageRecord.create({
+      data: {
+        spaceId: me.spaceId,
+        botId: me.botId,
+        userId: me.userId,
+        runId: h.run.id,
+        operationKind: "subagent",
+        provider: "custom",
+        model: "private-id",
+        totalTokens: 15,
+      },
+    });
+    await finish(h);
+    const block = await savedHelper(h);
+    expect(block).toBeDefined();
+    expect(block).not.toHaveProperty("totalTokens");
+    expect(block).not.toHaveProperty("modelLabels");
+    const events = await updates(h);
+    expect(events).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toMatch(/modelLabels|totalTokens|private-id/);
+    const other = await provision("later-viewer");
+    const { organizationId } = await system.space.findUniqueOrThrow({ where: { id: me.spaceId } });
+    const member = { organizationId, userId: other.userId, createdAt: new Date(), role: "member" };
+    await system.member.create({ data: { ...member, id: randomUUID() } });
+    await system.spaceMember.upsert({
+      where: { spaceId_userId: { spaceId: me.spaceId, userId: other.userId } },
+      create: { ...member, id: randomUUID(), spaceId: me.spaceId },
+      update: {},
+    });
+    for (const userId of [me.userId, other.userId]) {
+      const actor = { userId, spaceId: me.spaceId };
+      await runAsTenant(actor, async () => {
+        await assertThreadVisible(db.prisma, actor, me.threadId);
+        const card = await db.prisma.message.findUniqueOrThrow({
+          where: { id: h.run.sourceMessageId! },
+        });
+        expect(storedMessageBlocks(card)).toEqual([block]);
+        expect(
+          await db.prisma.event.findMany({
+            where: { threadId: me.threadId, type: "thread.message.updated" },
+            select: { payload: true },
+          }),
+        ).toEqual(events);
+      });
+    }
+    const privateId = await ensureMemberThread(system, me);
+    await expect(
+      assertThreadVisible(system, { spaceId: me.spaceId, userId: other.userId }, privateId),
+    ).rejects.toThrow();
+  });
+
+  it("counts only this helper and labels actual model changes across attempts", async () => {
+    const me = await provision("helper-usage");
+    const h = await helper(me, await ensureMemberThread(system, me));
+    const [a, b] = listPiCatalog().filter(
+      (entry) => entry.label !== entry.id && entry.provider === "openai",
+    );
+    const base = {
+      spaceId: me.spaceId,
+      botId: me.botId,
+      userId: me.userId,
+      runId: h.run.id,
+      operationKind: "subagent",
+      provider: a!.provider,
+      model: a!.id,
+    };
+    await system.usageRecord.createMany({
+      data: [
+        { ...base, totalTokens: 10, cacheReadTokens: 4 },
+        { ...base, model: b!.id, totalTokens: 12 },
+        { ...base, runId: randomUUID(), parentRunId: h.run.id, totalTokens: 90 },
+        { ...base, operationKind: "answer", totalTokens: 80 },
+      ],
+    });
+    await finish(h);
+    expect(await savedHelper(h)).toMatchObject({
+      modelLabels: [...new Set([a!.label, b!.label])].sort(),
+      totalTokens: 22,
+    });
+  });
+
+  it.each([null, 0])(
+    "keeps missing and zero usage distinct without exposing private ids (%s)",
+    async (value) => {
+      const me = await provision("helper-unknown");
+      const h = await helper(me, await ensureMemberThread(system, me));
+      const base = {
+        spaceId: me.spaceId,
+        botId: me.botId,
+        userId: me.userId,
+        runId: h.run.id,
+        operationKind: "subagent",
+        provider: "custom",
+        model: "private-id",
+      };
+      await system.usageRecord.createMany({
+        data: [
+          { ...base, totalTokens: 0 },
+          { ...base, totalTokens: value },
+        ],
+      });
+      await finish(h);
+      const block = await savedHelper(h);
+      expect(block).toBeDefined();
+      expect(block?.totalTokens).toBe(value ?? undefined);
+      expect(block?.modelLabels).toBeUndefined();
+    },
+  );
 
   it.each([null, 0, 2500, -1])(
     "settles elapsed time from start to finish for %s ms",
@@ -523,10 +685,23 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
       });
     });
     const h = await helper(me, thread.id);
+    await system.usageRecord.create({
+      data: {
+        spaceId: me.spaceId,
+        botId: me.botId,
+        userId: me.userId,
+        runId: h.run.id,
+        operationKind: "subagent",
+        provider: "custom",
+        model: "private-id",
+        totalTokens: 15,
+      },
+    });
     const artifactId = await widget(me, h.run.id, "<html>Group</html>", thread.groupId!);
     await post(me, h, [app(artifactId)]);
 
     expect(await finish(h)).toEqual([app(artifactId)]);
+    expect(await savedHelper(h)).not.toHaveProperty("totalTokens");
     await expect(
       system.artifact.findFirst({
         where: { id: artifactId, spaceId: me.spaceId, groupId: thread.groupId },
