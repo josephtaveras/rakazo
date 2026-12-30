@@ -1,3 +1,6 @@
+import type { ToolCall as PiCall } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { runContinueJob } from "@rakazo/adapter-kit";
 import { settleRunSubagents } from "@rakazo/core";
 import type * as Db from "@rakazo/db";
@@ -9,8 +12,15 @@ import { runModelChoice } from "../models/model-selection.js";
 import type { RunContext } from "../runs/assembly/run-context.js";
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
 import { messagingTools } from "../runs/tools/run-tools-messaging.js";
+import type { ToolHost } from "../runtime/pi/tools/pi-runtime-tools.js";
+import { toAgentTools } from "../runtime/pi/tools/pi-runtime-tools.js";
 import { fleetTools } from "../tools/builtin-fleet.tool-definition.js";
-import { returnHelperOutcome, startBackgroundHelper } from "./background-helpers.js";
+import {
+  helperReport,
+  helperRunLimits,
+  returnHelperOutcome,
+  startBackgroundHelper,
+} from "./background-helpers.js";
 import { HELPER_MODEL_DECLINED, startedNote } from "./background-helpers.prompt.js";
 
 vi.mock("@rakazo/db", async (original) => ({
@@ -19,6 +29,16 @@ vi.mock("@rakazo/db", async (original) => ({
   createThreadMessageInTransaction: vi.fn(async () => ({ id: "card" })),
   appendEventInTransaction: vi.fn(async () => ({ seq: 7 })),
 }));
+
+it("gives narrower read-only and recovery scopes smaller windows", () => {
+  const full = helperRunLimits(null);
+  const research = helperRunLimits("background-helper-read:task");
+  const recovery = helperRunLimits("background-helper-read:recover:task");
+  expect(research.contextBudgetTokens).toBeLessThan(full.contextBudgetTokens);
+  expect(recovery.contextBudgetTokens).toBeLessThan(research.contextBudgetTokens);
+  expect(recovery.wrapUpAfterToolCalls).toBe(20);
+  expect(helperRunLimits("background-helper:task")).toEqual(full);
+});
 
 const START = {
   name: "scout",
@@ -153,6 +173,18 @@ describe("starting a background helper", () => {
     });
   });
 
+  it("accepts overflow only on request and bounds the backlog", async () => {
+    const h = harness({ helperStatuses: Array(4).fill("running") });
+    await expect(
+      startBackgroundHelper(h.ctx, { ...START, queueIfBusy: true }),
+    ).resolves.toMatchObject({ ok: true, queued: true });
+    const full = harness({ helperStatuses: Array(36).fill("queued") });
+    await expect(
+      startBackgroundHelper(full.ctx, { ...START, queueIfBusy: true }),
+    ).resolves.toHaveProperty("error");
+    expect(full.createRun).not.toHaveBeenCalled();
+  });
+
   it("refuses a fifth working helper, but not while the others only wait on questions", async () => {
     const working = harness({
       helperStatuses: ["queued", "leased", "running", "waiting_takeover"],
@@ -224,6 +256,86 @@ describe("starting a background helper", () => {
         markUnread: false,
       }),
     );
+  });
+
+  it("rejects malformed attachment selections before Pi can expand them on dispatch or replay", async () => {
+    const h = harness();
+    h.ctx.run.sourceMessageId = "user-message";
+    const images = ["first", "second"].map((artifactId) => ({
+      kind: "image",
+      artifactId,
+      mimeType: "image/png",
+    }));
+    h.tx.message.findMany.mockResolvedValue([{ id: "user-message", blocks: images }]);
+    const definition = fleetTools.find((tool) => tool.name === "run_subagent")!;
+    const tool = toAgentTools([definition], { request: { botId: "bot" } } as ToolHost)[0]!;
+    const dispatch = async (selection: Record<string, unknown>) => {
+      const raw = { name: "scout", task: "inspect", ...selection };
+      const args = validateToolArguments(tool, {
+        type: "toolCall",
+        id: START.executionId,
+        name: tool.name,
+        arguments: tool.prepareArguments!(raw) as PiCall["arguments"],
+      });
+      return messagingTools.run_subagent!(h.ctx, {
+        args,
+        executionId: START.executionId,
+        effectKey: START.effectKey,
+        finish: async (value: unknown) => value,
+      } as unknown as ToolCall);
+    };
+    for (const attachment_ids of [null, "first", [null], ["first", 1], [" "], {}])
+      await expect(dispatch({ attachment_ids })).rejects.toThrow(/attachment_ids/);
+    expect(h.createRun).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(createThreadMessageInTransaction).not.toHaveBeenCalled();
+    await expect(dispatch({ attachment_ids: ["second"] })).resolves.toMatchObject({ ok: true });
+    expect(createThreadMessageInTransaction).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ blocks: [images[1]] }),
+    );
+    h.tx.run.findFirst.mockResolvedValueOnce({ sourceMessageId: "card" } as never);
+    await expect(dispatch({})).resolves.toMatchObject({ ok: true });
+    expect(h.createRun).toHaveBeenCalledOnce();
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(createThreadMessageInTransaction).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { ids: ["second"], sent: ["second"] },
+    { ids: [], sent: [] },
+    { ids: ["first", "foreign"], sent: null },
+    { ids: "second", sent: null },
+    { ids: null, sent: null },
+  ])("restricts helper input to selected source attachments: $ids", async ({ ids, sent }) => {
+    const h = harness();
+    h.ctx.run.sourceMessageId = "user-message";
+    const images = ["first", "second", "third", "fourth"].map((artifactId) => ({
+      kind: "image",
+      artifactId,
+      mimeType: "image/png",
+    }));
+    h.tx.message.findMany.mockResolvedValue([{ id: "user-message", blocks: images }]);
+    const result = await messagingTools.run_subagent!(h.ctx, {
+      args: { name: "scout", task: "inspect", attachment_ids: ids },
+      executionId: START.executionId,
+      effectKey: START.effectKey,
+      finish: async (value: unknown) => value,
+    } as unknown as ToolCall);
+    const writes = vi
+      .mocked(createThreadMessageInTransaction)
+      .mock.calls.filter(([tx]) => Object.is(tx, h.tx));
+    if (!sent) {
+      expect(result).toMatchObject({ error: expect.any(String) });
+      expect(writes).toHaveLength(0);
+      expect(h.createRun).not.toHaveBeenCalled();
+      expect(h.enqueue).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toMatchObject({ ok: true });
+    expect(
+      writes.flatMap(([, message]) => (message.threadId === "helper-thread" ? message.blocks : [])),
+    ).toEqual(images.filter((image) => sent.includes(image.artifactId)));
   });
 
   it("keeps each source message's pictures on a message of its own, so the newest stays last", async () => {
@@ -535,6 +647,57 @@ describe("starting a background helper", () => {
   });
 });
 
+describe("specialist reports", () => {
+  it("limits research retries to explicit repairable gaps and keeps access failures blocked", () => {
+    const report = {
+      summary: "venues",
+      evidence: "one listing",
+      changes: "",
+      blockers: "location missing",
+      retryable: true,
+    };
+    const gap = JSON.stringify({ ...report, outcome: "requires_work" });
+    expect(helperReport("researcher", gap)?.retryable).toBe(true);
+    expect(helperReport("verifier", gap)?.retryable).toBeUndefined();
+    expect(
+      helperReport("researcher", JSON.stringify({ ...report, outcome: "blocked" }))?.retryable,
+    ).toBeUndefined();
+  });
+  it("retains nonblocking caveats without asking for a retry", () => {
+    expect(
+      helperReport(
+        "researcher",
+        JSON.stringify({
+          outcome: "completed",
+          summary: "Prices",
+          evidence: "Price card",
+          changes: "",
+          blockers: "",
+          caveats: "Taxes excluded",
+        }),
+      ),
+    ).toMatchObject({ outcome: "completed_with_caveats", caveats: "Taxes excluded" });
+  });
+  it("keeps blockers even after oversized evidence and rejects unsupported passes", () => {
+    const report = {
+      summary: "review",
+      outcome: "completed",
+      evidence: "x".repeat(18000),
+      changes: "",
+      blockers: "failed tests",
+    };
+    const result = helperReport("verifier", JSON.stringify(report));
+    expect(result?.outcome).toBe("requires_work");
+    expect(result?.blockers).toBe("failed tests");
+    expect(result?.evidence.length).toBeLessThanOrEqual(5000);
+    expect(
+      helperReport("verifier", JSON.stringify({ ...report, evidence: "", blockers: "" }))?.outcome,
+    ).toBe("blocked");
+    expect(helperReport("verifier", "PASS")?.outcome).toBe("blocked");
+    expect(helperReport("general", "old result")).toBeUndefined();
+  });
+});
+
 describe("returning a helper's outcome", () => {
   it("waits for the chat's lock with the thread-lock budget", async () => {
     const tx = {
@@ -564,7 +727,11 @@ describe("passing a helper's result back in a shared space", () => {
     const createRun = vi.fn(async (_args: unknown) => ({ id: "wake" }));
     const tx = {
       $queryRaw: vi.fn(async () => []),
-      run: { updateMany: vi.fn(async () => ({ count: 1 })), create: createRun },
+      run: {
+        findUnique: vi.fn(async () => null),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        create: createRun,
+      },
       message: {
         findMany: vi.fn(async () =>
           overrides.attachments ? [{ id: "helper-file", blocks: overrides.attachments }] : [],

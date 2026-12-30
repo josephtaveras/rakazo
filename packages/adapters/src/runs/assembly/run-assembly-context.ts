@@ -37,7 +37,10 @@ import { createReplyState } from "../lifecycle/run-progress.js";
 import { approvalRuleCallArgs, SUGGEST_APPROVAL_RULE } from "../tools/run-tools-approval-rules.js";
 import { offlineUserComputerCalls } from "../tools/run-tools-user-computer.js";
 import { withPromptImages } from "../turn/run-turn-images.js";
-import { missingTurnImagesInstruction } from "../turn/run-turn-images.prompt.js";
+import {
+  helperAttachmentIndex,
+  missingTurnImagesInstruction,
+} from "../turn/run-turn-images.prompt.js";
 import type { AssemblyTiming } from "./assembly-timing.js";
 import { checkpointAnswerHistory } from "./checkpoint-answer-history.js";
 import { formatCurrentTimeInstruction, unknownTimeZoneInstruction } from "./current-time.prompt.js";
@@ -202,9 +205,15 @@ export async function createRunContext(
   };
 
   const ctx: RunContext = {
+    verifier: hold.helperRole === "verifier",
     deps,
     providers: {
-      web,
+      web:
+        run.trigger === "user"
+          ? services.researchWeb(run.id)
+          : hold.helperRole === "researcher" && run.delegatedFromRunId
+            ? services.researchWeb(run.delegatedFromRunId)
+            : web,
       mediaGeneration,
       media: parts.media,
       paidServices,
@@ -427,6 +436,9 @@ export async function buildTurnPrompt(
       : undefined,
     routinePrompt ?? task.prompt,
     attachedFilesPrompt,
+    tools.some((tool) => tool.name === "run_subagent")
+      ? helperAttachmentIndex(turnBlocks, parts.computer.currentTurnFiles)
+      : undefined,
     missingImagesInstruction,
   ]
     .filter(Boolean)

@@ -14,6 +14,7 @@ import {
   webWithProviderFallbacks,
 } from "./web-fetch-fallback.js";
 import { WebHttpError } from "./web-ssrf.js";
+import { webSearchFromTool } from "./web-tools.js";
 
 const context: AdapterContext = {
   operationId: "operation",
@@ -49,6 +50,44 @@ function providers(primaryFetch: WebProvider["fetch"]) {
 }
 
 describe("web fetch fallback", () => {
+  it("reports the earliest recovery on the first exhausted search and skips cooling providers", async () => {
+    const { primary, direct } = providers(async () => page("a"));
+    primary.search = vi.fn().mockRejectedValue(new WebProviderBusyError("busy"));
+    let now = 123;
+    const web = webWithProviderFallbacks([primary], [direct], direct, () => now);
+    expect(await webSearchFromTool(web, context, { query: "a" })).toMatchObject({
+      retryAfterMs: 30000,
+    });
+    now += 2000;
+    expect(await webSearchFromTool(web, context, { query: "b" })).toMatchObject({
+      retryAfterMs: 28000,
+    });
+    expect(primary.search).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows only one probe after a search cooldown and sends siblings to the fallback", async () => {
+    const a = providers(async () => page("a")).primary;
+    const b = providers(async () => page("b")).primary;
+    let now = 0;
+    const probe = deferred<never[]>();
+    a.search = vi
+      .fn()
+      .mockRejectedValueOnce(new WebProviderBusyError("busy", { retryAfterMs: 100 }))
+      .mockReturnValueOnce(probe.promise)
+      .mockResolvedValue([]);
+    const web = webWithProviderFallbacks([a, b], [a], b, () => now);
+    await web.search({ query: "first" }, context);
+    now = 101;
+    const pending = web.search({ query: "probe" }, context);
+    await web.search({ query: "sibling" }, context);
+    probe.resolve([]);
+    await pending;
+    expect(a.search).toHaveBeenCalledTimes(2);
+    expect(b.search).toHaveBeenCalledTimes(2);
+    await web.search({ query: "restored" }, context);
+    expect(a.search).toHaveBeenCalledTimes(3);
+  });
+
   it("reads the page directly when the provider is busy, and skips it while it asked to wait", async () => {
     let now = 1_000;
     const { primary, direct } = providers(async () => {
@@ -191,6 +230,9 @@ describe("web fetch fallback", () => {
     const web = webWithProviderFallbacks([first, last], [first, last], last, () => now);
     await expect(web.search({ query: "q" }, context)).rejects.toBe(rateLimit);
     now += 7_000;
+    expect(await webSearchFromTool(web, context, { query: "q" })).toMatchObject({
+      retryAfterMs: 5_000,
+    });
     await expect(web.search({ query: "q" }, context)).rejects.toMatchObject({
       retryAfterMs: 5_000,
     });

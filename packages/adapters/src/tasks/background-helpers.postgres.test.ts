@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,15 +9,20 @@ import { BACKGROUND_HELPER_TRIGGER } from "@rakazo/core";
 import {
   asSystem,
   createDb,
+  createThreadEvents,
   createThreadMessage,
   provisionMessagingIdentity,
   runAsSystem,
   storedMessageBlocks,
 } from "@rakazo/db";
+import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { fileTools } from "../runs/tools/run-tools-files.js";
 import { createArtifactStore } from "../storage/artifact-store-factory.js";
 import { storeMcpAppHtml } from "../storage/thread-artifacts.js";
-import { returnHelperOutcome } from "./background-helpers.js";
+import { helperBatchReady, returnHelperOutcome } from "./background-helpers.js";
+import { REVIEW_REQUIRED } from "./background-helpers.prompt.js";
+import { attachmentReview, delegatedTaskProgress, recordReviewedFile } from "./delegated-task.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
@@ -26,7 +32,13 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   const db = createDb(databaseUrl!);
   const system = asSystem(db.prisma);
   const artifacts = createArtifactStore(dataDir, db.prisma, {});
+  const bots = new Set<string>();
   afterAll(async () => {
+    // This fixture has no worker. Do not leave synthetic pending jobs for other tests.
+    await system.run.updateMany({
+      where: { botId: { in: [...bots] }, trigger: "helper_result", status: "queued" },
+      data: { status: "cancelled", completedAt: new Date() },
+    });
     await db.pool.end();
     rmSync(dataDir, { recursive: true, force: true });
   });
@@ -41,14 +53,22 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   type Identity = Awaited<ReturnType<typeof provision>>;
 
   /** A helper the bot started from `parentThreadId`, its card there and its own thread. */
-  async function helper(me: Identity, parentThreadId: string) {
+  async function helper(me: Identity, parentThreadId: string, role?: "verifier") {
+    bots.add(me.botId);
     return runAsSystem("helper widgets fixture", async () => {
       const card = await createThreadMessage(db.prisma, {
         threadId: parentThreadId,
         botId: me.botId,
         role: "bot",
         blocks: [
-          { kind: "subagent", agentId: randomUUID(), name: "scout", task: "t", status: "running" },
+          {
+            kind: "subagent",
+            role,
+            agentId: randomUUID(),
+            name: "scout",
+            task: "t",
+            status: "running",
+          },
         ],
       });
       const thread = await system.thread.create({
@@ -85,6 +105,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
   async function finish(
     h: Awaited<ReturnType<typeof helper>>,
     status: "completed" | "stopped" = "completed",
+    text = "done",
   ) {
     return runAsSystem("helper widgets fixture", async () => {
       await system.run.update({
@@ -94,7 +115,7 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
       await returnHelperOutcome(
         { prisma: db.prisma, events: { notify: vi.fn(async () => undefined) } } as never,
         { ...h.run, sourceMessageId: h.run.sourceMessageId },
-        { status, text: "done" },
+        { status, text },
       );
       const wake = await system.run.findFirst({ where: { delegatedFromRunId: h.run.id } });
       if (!wake) return null;
@@ -150,6 +171,243 @@ describePostgres("a helper's widgets and cards in its parent chat (PostgreSQL)",
     items: [{ title: "Kettle", images: ["https://images.example.test/kettle.png"] }],
   };
   const chart: MessageBlock = { kind: "chart", name: "Results", spec: {}, data: [] };
+
+  it.each(["blocked", "completed", "completed_with_caveats"])(
+    "binds %s review to the exact inspected file and originating task",
+    async (outcome) => {
+      const me = await provision("review");
+      const h = await helper(me, me.threadId, "verifier");
+      const root = randomUUID();
+      h.run = await system.run.update({
+        where: { id: h.run.id },
+        data: { delegatedFromRunId: root, clientNonce: `background-helper-read:${root}` },
+      });
+      const deps = { prisma: db.prisma, events: createThreadEvents(db.prisma) };
+      const bytes = Buffer.from("version one");
+      const parent = {
+        deps,
+        run: { ...h.run, id: root, trigger: "user", delegatedFromRunId: null },
+      } as never;
+      await runAsSystem("review fixture", async () => {
+        expect(await attachmentReview(parent, bytes)).toBe("blocked");
+        expect(await delegatedTaskProgress(parent, true)).toBe("handoff");
+        expect(await delegatedTaskProgress(parent, false)).toBeUndefined();
+        await recordReviewedFile({ deps, run: h.run } as never, bytes, {
+          startLine: 1,
+          endLine: 1,
+          totalLines: 1,
+        });
+      });
+      await finish(
+        h,
+        "completed",
+        JSON.stringify({
+          outcome,
+          summary: "review",
+          evidence: "read file",
+          changes: "",
+          blockers: "",
+        }),
+      );
+      const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+      await runAsSystem("review fixture", async () => {
+        const ctx = { deps, run } as never;
+        expect(await attachmentReview(ctx, bytes)).toBe(
+          outcome === "completed" ? "approved" : "blocked",
+        );
+        expect(await attachmentReview(ctx, Buffer.from("edited"))).not.toBe("approved");
+        expect(await delegatedTaskProgress(parent)).toBe("handoff");
+        const usage = {
+          spaceId: me.spaceId,
+          userId: me.userId,
+          botId: me.botId,
+          provider: "fixture",
+          model: "fixture",
+        };
+        await system.usageRecord.create({
+          data: { ...usage, runId: root, inputTokens: 150000, cacheReadTokens: 600000 },
+        });
+        expect(await delegatedTaskProgress(ctx)).toBeUndefined();
+        await system.usageRecord.create({
+          data: {
+            ...usage,
+            runId: h.run.id,
+            inputTokens: 100000,
+            outputTokens: 5000,
+            cacheWriteTokens: 1000,
+          },
+        });
+        expect(await delegatedTaskProgress(ctx)).toBe("wrap");
+      });
+    },
+  );
+
+  it("stores only the reviewed bytes after paginated text and vision reads", async () => {
+    const me = await provision("verified-attachment");
+    const h = await helper(me, me.threadId, "verifier");
+    h.run = await system.run.update({
+      where: { id: h.run.id },
+      data: { delegatedFromRunId: randomUUID() },
+    });
+    const png = (background: string) =>
+      sharp({ create: { width: 10, height: 10, channels: 3, background } })
+        .png()
+        .toBuffer();
+    const text = Buffer.from("first\nlast");
+    const image = await png("#fff");
+    const sample = Buffer.from("sample\nmissing");
+    let bytes = text;
+    const context = {
+      spaceId: me.spaceId,
+      userId: me.userId,
+      botId: me.botId,
+      operationId: randomUUID(),
+      traceId: randomUUID(),
+      signal: new AbortController().signal,
+    };
+    const deps = {
+      prisma: db.prisma,
+      artifacts,
+      events: createThreadEvents(db.prisma),
+      sandbox: { readFile: async () => bytes },
+    };
+    const invoke = (
+      run: typeof h.run,
+      name: "read_file" | "attach_file",
+      args: Record<string, unknown>,
+    ) =>
+      fileTools[name]!(
+        {
+          deps,
+          run,
+          runId: run.id,
+          context,
+          bot: { id: me.botId },
+          thread: { id: run.threadId },
+          source: {},
+          secrets: [],
+          verifier: run.id === h.run.id,
+          computer: {
+            mode: "dedicated",
+            stored: { kind: "fake" },
+            lazy: { ready: true },
+            modelSeesImages: true,
+            get: async () => ({}),
+          },
+        } as never,
+        {
+          name,
+          args,
+          executionId: randomUUID(),
+          finish: async (result: unknown) => result,
+        } as never,
+      );
+    await runAsSystem("verified attachment reads", async () => {
+      expect(await invoke(h.run, "read_file", { path: "report.txt", limit: 1 })).toMatchObject({
+        nextOffset: 2,
+      });
+      await invoke(h.run, "read_file", { path: "report.txt", offset: 2 });
+      bytes = sample;
+      await invoke(h.run, "read_file", { path: "sample.txt", limit: 1 });
+      bytes = image;
+      await invoke(h.run, "read_file", { path: "plot.png" });
+    });
+    await finish(
+      h,
+      "completed",
+      JSON.stringify({
+        outcome: "completed",
+        summary: "Checked",
+        evidence: "read",
+        changes: "",
+        blockers: "",
+      }),
+    );
+    const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+    await runAsSystem("verified attachment delivery", async () => {
+      const attach = (path: string) => invoke(run, "attach_file", { path, review_required: true });
+      const count = () => system.artifact.count({ where: { botId: me.botId } });
+      const before = await count();
+      for (const [path, content] of [
+        ["sample.txt", sample],
+        ["report.txt", Buffer.from("edited")],
+        ["plot.png", await png("#000")],
+      ] as const) {
+        bytes = content;
+        expect(await attach(path)).toMatchObject({ error: REVIEW_REQUIRED });
+      }
+      expect(await count()).toBe(before);
+      for (const [path, content] of [
+        ["report.txt", text],
+        ["plot.png", image],
+      ] as const) {
+        bytes = content;
+        const result = await attach(path);
+        expect(result).toMatchObject({ ok: true });
+        const { artifactId } = result as { artifactId: string };
+        const row = await system.artifact.findUniqueOrThrow({ where: { id: artifactId } });
+        expect(Buffer.from(await artifacts.get(row.storageKey, context))).toEqual(content);
+        const messages = await system.message.findMany({
+          where: { runId: run.id, threadId: me.threadId },
+        });
+        expect(messages.flatMap((m) => storedMessageBlocks(m))).toContainEqual(
+          expect.objectContaining({ artifactId }),
+        );
+      }
+      expect(await count()).toBe(before + 2);
+    });
+  });
+
+  it("does not accept a general helper as proof of a required audit", async () => {
+    const me = await provision("general-check");
+    const h = await helper(me, me.threadId);
+    const root = randomUUID();
+    h.run = await system.run.update({
+      where: { id: h.run.id },
+      data: { delegatedFromRunId: root },
+    });
+    await finish(h);
+    const run = await system.run.findFirstOrThrow({ where: { delegatedFromRunId: h.run.id } });
+    const ctx = { deps: { prisma: db.prisma }, run } as never;
+    await runAsSystem("review fixture", async () => {
+      expect(await attachmentReview(ctx, Buffer.from("draft"), true)).toBe("blocked");
+      expect(await attachmentReview(ctx, Buffer.from("draft"))).toBe("unrestricted");
+    });
+  });
+
+  it("gathers concurrent sibling results into one synthesis without mixing user turns", async () => {
+    const me = await provision("one-synthesis");
+    const group = randomUUID();
+    const helpers = await Promise.all(
+      Array.from({ length: 9 }, async (_, i) => {
+        const h = await helper(me, me.threadId);
+        h.run = await system.run.update({
+          where: { id: h.run.id },
+          data: { delegatedFromRunId: i === 8 ? randomUUID() : group },
+        });
+        return h;
+      }),
+    );
+    await finish(helpers[0]!);
+    const first = await system.run.findFirstOrThrow({
+      where: { botId: me.botId, trigger: "helper_result" },
+    });
+    const ready = () =>
+      runAsSystem("helper widgets fixture", () =>
+        db.prisma.$transaction((tx) => helperBatchReady(tx, first.id, me.threadId)),
+      );
+    expect(await ready()).toBe(false);
+    await Promise.all(helpers.slice(1).map((h) => finish(h)));
+    expect(await ready()).toBe(true);
+    const wakes = await system.run.findMany({
+      where: { botId: me.botId, trigger: "helper_result" },
+      omit: { prompt: false },
+    });
+    expect(wakes).toHaveLength(2);
+    const combined = wakes.find((w) => w.prompt.includes(helpers[0]!.run.sourceMessageId!));
+    for (const h of helpers.slice(0, 8)) expect(combined?.prompt).toContain(h.run.sourceMessageId!);
+    expect(combined?.prompt).not.toContain(helpers[8]!.run.sourceMessageId!);
+  });
 
   it("hands a reply arriving after the last helper turn to that helper's result", async () => {
     const me = await provision("late-reply");

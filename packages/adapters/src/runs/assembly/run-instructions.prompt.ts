@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { escapePromptData, FLEET_WRITE_TOOL_NAMES } from "@rakazo/contracts";
 import { runReadsThreadHistory, toolRequiresExplicitApproval } from "@rakazo/core";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
@@ -528,6 +529,8 @@ export function splitUserTurnInstructions(parts: {
   followUpsOffered?: boolean;
   /** Whether this turn may start a background helper (only in the bot's own app chat). */
   backgroundHelpersAllowed?: boolean;
+  reviewOnly?: boolean;
+  recoveryOnly?: boolean;
   memoryRecallOffered?: boolean;
   userComputer?: UserComputerState;
 }): { shared: (string | undefined)[]; scoped: (string | undefined)[] } {
@@ -571,9 +574,13 @@ export function splitUserTurnInstructions(parts: {
     offeredBuiltinClause(
       parts.disabledBuiltinTools,
       "run_subagent",
-      parts.backgroundHelpersAllowed
-        ? "run_subagent hands work to a helper and returns at once; its result comes back later. End your turn when nothing else needs doing. Wait for the results you need before a final answer, combine related ones, and honor newer instructions or cancellation. Subagents act under the applicable permissions and can request approval in this chat."
-        : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
+      parts.recoveryOnly
+        ? "Only one read-only researcher can resume the missing check. Use role researcher, omit model overrides and finish quietly while it works."
+        : parts.reviewOnly
+          ? "Only one read-only verifier may be delegated here. Give it the original acceptance criteria and evidence to inspect. Report unresolved gaps."
+          : parts.backgroundHelpersAllowed
+            ? "Handle simple work directly. Batch independent reads. For substantial independent work, use run_subagent in parallel when useful or explicitly requested. Assign distinct scopes, evidence and acceptance checks. Choose researcher for evidence, planner for dependencies and implementer for changes. For independent checks always use role verifier, never general. Require a clean verdict on the exact file before attaching it with review_required true. Use queue_if_busy for overflow. Keep dependent actions and shared-screen edits in order. Send all assignments together. Research, planning, verification and parallel batches wait automatically. Set wait_for_results false only to dispatch remaining assignments. Leave synthesis and publication to the combined result turn. Interrupt only for decisions or material blockers. Honor changes and cancellations. Verify evidence, reconcile conflicts and report gaps before one final answer."
+            : "Subagent delegation is unavailable in this conversation. Complete the work yourself; do not claim to have delegated it.",
     ),
     offeredBuiltinClause(
       parts.disabledBuiltinTools,

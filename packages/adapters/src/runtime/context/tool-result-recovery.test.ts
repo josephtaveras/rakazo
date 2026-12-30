@@ -58,6 +58,18 @@ it("bounds replayed JSON while leaving live results and stored history intact", 
       isError: false,
       rakazoHistory: history,
     }) as Context["messages"][number];
+  const pages = {
+    messages: [result("p", source, false, "web_fetch"), result("q", source, false, "web_fetch")],
+  };
+  const store = new ToolResultRecovery();
+  const limited = projectReplayedToolResults(pages, store, Infinity, undefined, 8192);
+  expect(limited.messages[1]).toEqual(pages.messages[1]);
+  const oldPage = limited.messages[0];
+  if (oldPage?.role !== "toolResult" || oldPage.content[0]?.type !== "text")
+    throw new Error("Missing result");
+  const pageId = /id "([^"]+)"/.exec(oldPage.content[0].text)?.[1];
+  expect(pageId).toBeDefined();
+  expect(JSON.parse(store.read({ id: pageId })).text).toContain("Synthetic records.");
   const old = result("old", source, true);
   const recent = result("recent", "Short result", true);
   const live = result("live", source, false);

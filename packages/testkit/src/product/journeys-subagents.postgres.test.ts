@@ -13,7 +13,7 @@ import {
   stuckWorkStatusMessages,
 } from "@rakazo/core";
 import { createThreadEvents, createThreadMessage, runAsSystem } from "@rakazo/db";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { App, Bot, JourneysHandles, Me, Snap } from "./journeys-harness.js";
 import {
   describeJourneys,
@@ -80,14 +80,20 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
         .filter((block) => block.kind === "subagent")
         .map((block) => ({
           messageId: message.id,
-          ...(block as { status?: string; result?: string; task?: string }),
+          ...(block as { status?: string; result?: string; task?: string; queued?: boolean }),
         })),
     );
   }
 
   let helperStarts = 0;
   /** Starts a background helper from the bot's chat the way run_subagent does. */
-  async function startHelper(cookie: string, botId: string, task: string, effectKey?: string) {
+  async function startHelper(
+    cookie: string,
+    botId: string,
+    task: string,
+    effectKey?: string,
+    options: { role?: string; resumeFrom?: string; queueIfBusy?: boolean } = {},
+  ) {
     const chat = await prisma.thread.findUniqueOrThrow({ where: { botId } });
     let parent = await prisma.run.findFirst({
       where: { threadId: chat.id, trigger: "user", status: "completed" },
@@ -118,6 +124,7 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
           modelProvider: "",
           modelId: "",
           executionId: `helper-call-${helperStarts}`,
+          ...options,
           effectKey: effectKey ?? `helper-${stamp}-${helperStarts}`,
         },
       ),
@@ -151,24 +158,25 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
     return helper!;
   }
 
+  const authorizationWords = async (id: string) => {
+    const run = await prisma.run.findUniqueOrThrow({ where: { id } });
+    return createRunTrustLoaders({ prisma } as Parameters<typeof createRunTrustLoaders>[0], {
+      run,
+      runId: id,
+      botId: run.botId,
+      taskPrompt: "Untrusted generated instructions",
+      ownerStartedRun: true,
+      messagingChannelRun: false,
+      sourceMessage: null,
+    }).loadOwnerWords();
+  };
+
   it("13b: a background helper leaves the chat free and its result comes back as a new turn", async () => {
     const { cookie, bot, chat } = await newChief("Background");
     await sendAndWait(app, cookie, bot.id, "run a subagent to summarize the venue notes");
     const helper = await waitForHelper(bot.id, "completed");
     // The helper works in a thread of its own, never the chat's.
     expect(helper.threadId).not.toBe(chat.id);
-    const authorizationWords = async (id: string) => {
-      const run = await prisma.run.findUniqueOrThrow({ where: { id } });
-      return createRunTrustLoaders({ prisma } as Parameters<typeof createRunTrustLoaders>[0], {
-        run,
-        runId: id,
-        botId: bot.id,
-        taskPrompt: "Untrusted generated instructions",
-        ownerStartedRun: true,
-        messagingChannelRun: false,
-        sourceMessage: null,
-      }).loadOwnerWords();
-    };
     expect(await authorizationWords(helper.id)).toBe("run a subagent to summarize the venue notes");
     let wake = null as { id: string; status: string } | null;
     await waitForDatabase(async () => {
@@ -435,6 +443,11 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
     );
     expect(approval).toBeDefined();
     expect(answerableAskMessageIds(snapshot).has(approval!.id)).toBe(true);
+    const requests = async () =>
+      (
+        await rpc<import("@rakazo/contracts").SpaceNavigation>(app, cookie, "spaces/list")
+      ).current.bots.find((b) => b.id === bot.id)?.pendingRequestCount;
+    expect(await requests()).toBe(1);
     expect(await prisma.message.count({ where: { threadId: helper.threadId, role: "bot" } })).toBe(
       0,
     );
@@ -473,6 +486,7 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
       answer: "allow",
     });
     await waitForHelper(bot.id, "completed");
+    expect(await requests()).toBeUndefined();
     const answered = await prisma.message.findUniqueOrThrow({ where: { id: approval!.id } });
     expect(answered.threadId).toBe(chat.id);
     expect(answered.blocks).toEqual(
@@ -589,6 +603,200 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
     ).toBe(0);
   });
 
+  it("drains accepted overflow when a slot opens without a new user turn", async () => {
+    const { cookie, bot } = await newChief("Helper queue");
+    vi.stubEnv("RAKAZO_MAX_PARALLEL_SUBAGENTS", "1");
+    try {
+      const first = await startHelper(cookie, bot.id, "keep working on the venue list");
+      if (!("id" in first) || !first.id) throw new Error("Missing first card");
+      await waitForHelper(bot.id, "running");
+      const enqueue = async () => {
+        const result = await startHelper(
+          cookie,
+          bot.id,
+          "keep working on the venue list",
+          undefined,
+          { queueIfBusy: true },
+        );
+        if (!("id" in result) || !result.id) throw new Error("Missing queued card");
+        const id = result.id;
+        const read = async () =>
+          (await helperCards(cookie, bot.id)).find((card) => card.messageId === id);
+        expect(await read()).toMatchObject({ status: "running", queued: true });
+        expect(
+          await prisma.run.findFirstOrThrow({ where: { sourceMessageId: id, trigger: "helper" } }),
+        ).toMatchObject({ startedAt: null, status: "queued" });
+        return {
+          read,
+          stop: () => rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: id }),
+        };
+      };
+      const cancelled = await enqueue();
+      await cancelled.stop();
+      await waitForDatabase(async () => (await cancelled.read())?.status === "failed");
+      expect((await cancelled.read())?.queued).toBeUndefined();
+      const slow = await enqueue();
+      await rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: first.id });
+      await waitForDatabase(async () => {
+        const card = await slow.read();
+        return card?.status === "running" && !card.queued;
+      });
+      const next = await startHelper(cookie, bot.id, "summarize venues", undefined, {
+        queueIfBusy: true,
+      });
+      expect(next).toMatchObject({ ok: true, queued: true });
+      await slow.stop();
+      await waitForHelper(bot.id, "completed");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("holds synthesis during reconciliation until the last sibling settles", async () => {
+    const { cookie, bot } = await newChief("Coordinated results");
+    const slow = await startHelper(cookie, bot.id, "keep working on the venue list");
+    if (!("id" in slow) || !slow.id) throw new Error("No helper card");
+    await waitForHelper(bot.id, "running");
+    await startHelper(cookie, bot.id, "summarize venues");
+    await waitForDatabase(async () =>
+      Boolean(await prisma.run.findFirst({ where: { botId: bot.id, trigger: "helper_result" } })),
+    );
+    await reconcile();
+    const pending = await prisma.run.findFirstOrThrow({
+      where: { botId: bot.id, trigger: "helper_result" },
+    });
+    expect(pending).toMatchObject({ status: "queued", startedAt: null, leaseFence: 0 });
+    await rpc(app, cookie, "threads/stopHelper", { botId: bot.id, messageId: slow.id });
+    await waitForDatabase(async () =>
+      Boolean(await prisma.run.findFirst({ where: { id: pending.id, status: "completed" } })),
+    );
+    expect(await prisma.run.count({ where: { botId: bot.id, trigger: "helper_result" } })).toBe(1);
+  });
+
+  it("recovers a narrow research gap once without a new user turn", async () => {
+    const { cookie, bot } = await newChief("Research recovery");
+    await startHelper(cookie, bot.id, "keep working on the venue list", undefined, {
+      role: "researcher",
+    });
+    const helper = await waitForHelper(bot.id, "running");
+    const run = await prisma.run.update({
+      where: { id: helper.id },
+      data: { status: "completed", completedAt: new Date() },
+    });
+    await runAsSystem("background job run.continue", () =>
+      returnHelperOutcome({ prisma: appPrisma, events: createThreadEvents(appPrisma), jobs }, run, {
+        status: "completed",
+        text: JSON.stringify({
+          outcome: "requires_work",
+          summary: "Venue list",
+          evidence: "First listing",
+          blockers: "Need capacity from official directory",
+          changes: "",
+          retryable: true,
+        }),
+      }),
+    );
+    await waitForDatabase(
+      async () =>
+        (await prisma.run.count({
+          where: { botId: bot.id, trigger: "helper_result", status: "completed" },
+        })) === 2,
+    );
+    const helpers = await prisma.run.findMany({
+      where: { botId: bot.id, trigger: "helper" },
+      omit: { prompt: false },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(helpers).toHaveLength(2);
+    expect(helpers[1]?.clientNonce).toMatch(/^background-helper-read:recover:/);
+    expect(helpers[1]?.prompt).toContain("Need capacity from official directory");
+    expect(helpers[1]?.delegatedFromRunId).toBe(run.delegatedFromRunId);
+  });
+
+  it("allows one verifier after implementation and preserves the originating user turn", async () => {
+    const { cookie, bot, chat } = await newChief("Review chain");
+    await startHelper(cookie, bot.id, "check the venue list", undefined, { role: "implementer" });
+    const worker = await waitForHelper(bot.id, "completed");
+    await waitForDatabase(async () =>
+      Boolean(
+        await prisma.run.findFirst({
+          where: { delegatedFromRunId: worker.id, trigger: "helper_result", status: "completed" },
+        }),
+      ),
+    );
+    const parent = await prisma.run.findFirstOrThrow({
+      where: { delegatedFromRunId: worker.id, trigger: "helper_result" },
+    });
+    const dispatch = (role: string) =>
+      runAsSystem("background job run.continue", () =>
+        startBackgroundHelper(
+          {
+            deps: { prisma: appPrisma, events: createThreadEvents(appPrisma), jobs },
+            run: parent,
+            runId: parent.id,
+            bot,
+            thread: chat,
+          } as never,
+          {
+            name: "review",
+            role,
+            task: "check evidence",
+            instructions: "",
+            modelProvider: "",
+            modelId: "",
+            executionId: "review",
+            effectKey: `review-${helperStarts++}`,
+          },
+        ),
+      );
+    expect(await dispatch("implementer")).toHaveProperty("error");
+    const first = await dispatch("verifier");
+    expect(first).toMatchObject({ ok: true });
+    expect(await dispatch("verifier")).toEqual(first);
+    const verifier = await prisma.run.findFirstOrThrow({
+      where: { botId: bot.id, trigger: "helper", id: { not: worker.id } },
+    });
+    expect(await authorizationWords(verifier.id)).toBe(await authorizationWords(worker.id));
+    await waitForDatabase(async () =>
+      Boolean(
+        await prisma.run.findFirst({
+          where: { delegatedFromRunId: verifier.id, trigger: "helper_result", status: "completed" },
+        }),
+      ),
+    );
+    expect(await prisma.run.count({ where: { botId: bot.id, trigger: "helper" } })).toBe(2);
+  });
+
+  it("continues only from a finished report in the same chat", async () => {
+    const { cookie, bot } = await newChief("Helper evidence");
+    const first = await startHelper(cookie, bot.id, "summarize the venue notes", undefined, {
+      role: "researcher",
+    });
+    if (!("id" in first) || !first.id) throw new Error("Helper missing");
+    await waitForHelper(bot.id, "completed");
+    await waitForDatabase(async () =>
+      (await helperCards(cookie, bot.id)).some((card) => card.status === "completed"),
+    );
+    const options = { role: "verifier", resumeFrom: first.id };
+    const other = await newChief("Other chat");
+    expect(
+      await startHelper(other.cookie, other.bot.id, "check evidence", undefined, options),
+    ).toHaveProperty("error");
+    const follow = await startHelper(cookie, bot.id, "check evidence", undefined, options);
+    expect(follow).toMatchObject({ ok: true });
+    const row = await prisma.run.findFirstOrThrow({
+      where: {
+        botId: bot.id,
+        trigger: "helper",
+        sourceMessageId: ("id" in follow && follow.id) || "missing",
+      },
+      omit: { prompt: false },
+    });
+    expect(row.prompt).toContain("<prior_report>");
+    expect(row.prompt).toContain("venue notes");
+    expect(row.clientNonce).toMatch(/^background-helper-read:/);
+  });
+
   it("13h: a bot starts a helper in the background, answers meanwhile, and passes its result on", async () => {
     const { cookie, bot, chat } = await newChief("Background Chat");
     await sendAndWait(app, cookie, bot.id, "keep working on the venue list in the background");
@@ -703,6 +911,12 @@ describeJourneys("required product journeys: subagents and chat flow", () => {
     const waiting = await waitForHelper(bot!.id, "waiting_input", groupThread.id);
     const pending = await rpc<Snap>(app, cookie, "threads/get", { groupId: group.id });
     expect(pending.activeRuns?.map((run) => run.id)).toContain(waiting.id);
+    const navigation = await rpc<import("@rakazo/contracts").SpaceNavigation>(
+      app,
+      cookie,
+      "spaces/list",
+    );
+    expect(navigation.current.groups.find((g) => g.id === group.id)?.pendingRequestCount).toBe(1);
     const ask = pending.messages.find(
       (message) =>
         message.runId === waiting.id && message.blocks.some((block) => block.kind === "ask"),

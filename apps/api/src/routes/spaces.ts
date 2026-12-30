@@ -24,6 +24,7 @@ import {
   isSpaceOwner,
   leaveSpace,
   listSpaceMembers,
+  pendingRequestsByThread,
   previewSpaceInvite,
   recordAuditEvent,
   removeSpaceMember,
@@ -659,6 +660,21 @@ async function memberSpaceNavigation(
   ]);
   const currentMembership = memberships.find((membership) => membership.spaceId === actor.spaceId);
   if (!currentMembership) throw new IsolationError();
+  const requests = await pendingRequestsByThread(
+    deps.prisma,
+    actor.userId,
+    [...currentBots, ...inactiveBots, ...currentGroups, ...inactiveGroups].map(
+      (chat) => chat.threadId,
+    ),
+  );
+  // A waiting bot may be waiting for someone else. Omission means a legacy server.
+  const requestFields = (chat: { threadId: string; status?: string }) =>
+    requests.get(chat.threadId) ??
+    (chat.status === "waiting_input" ? { pendingRequestCount: 0 } : {});
+  const withRequests = <T extends { threadId: string }>(chat: T) => ({
+    ...chat,
+    ...requestFields(chat),
+  });
   const botsBySpace = partitionBySpace([...currentBots, ...inactiveBots]);
   const groupsBySpace = partitionBySpace([...currentGroups, ...inactiveGroups]);
   const sectionsBySpace = partitionBySpace(botSections);
@@ -682,8 +698,8 @@ async function memberSpaceNavigation(
       id: actor.spaceId,
       name: currentMembership.space.name,
       ...(currentMembership.space.pausedAt && { paused: true }),
-      bots: currentBots,
-      groups: currentGroups,
+      bots: currentBots.map(withRequests),
+      groups: currentGroups.map(withRequests),
       externalConversations: externalConversations.filter(
         (conversation) => conversation.spaceId === actor.spaceId,
       ),
@@ -718,6 +734,7 @@ async function memberSpaceNavigation(
           (membershipCounts.get(membership.organizationId) ?? 0) > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),
         bots: spaceBots.map((bot) => ({
+          ...requestFields(bot),
           id: bot.id,
           isPrimary: bot.isPrimary,
           parentBotId: bot.parentBotId,
@@ -742,6 +759,7 @@ async function memberSpaceNavigation(
           canManageAccess: bot.canManageAccess,
         })),
         groups: spaceGroups.map((group) => ({
+          ...requests.get(group.threadId),
           id: group.id,
           spaceId: group.spaceId,
           name: group.name,

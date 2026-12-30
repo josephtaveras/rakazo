@@ -3522,6 +3522,31 @@ describe("Pi runtime account request ceilings", () => {
     };
   };
 
+  it("rebuilds a rejected Codex prompt once even without an advertised limit", async () => {
+    const codex = { ...primary, provider: "openai-codex", api: "openai-codex-responses" as const };
+    providerState.models.set(`${codex.provider}/${codex.id}`, codex);
+    const input = request();
+    input.model.provider = codex.provider;
+    input.history = Array.from({ length: 20 }, () => ({
+      role: "user" as const,
+      content: "older detail ".repeat(150),
+    }));
+    const sizes: number[] = [];
+    providerState.stream.mockImplementation((target, context) => {
+      sizes.push(estimateModelContextTokens(context));
+      return stream(
+        target,
+        sizes.length === 1
+          ? message(target, [], "error", "400 Your input exceeds the context window of this model.")
+          : message(target, [{ type: "text", text: "Ready" }], "stop"),
+      );
+    });
+    const events = await run(input);
+    expect(sizes).toHaveLength(2);
+    expect(sizes[1]).toBeLessThan(sizes[0]!);
+    expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "Ready" }));
+  });
+
   it("rebuilds an OpenAI-compatible context once at the window the server reports", async () => {
     const input = {
       ...request(),

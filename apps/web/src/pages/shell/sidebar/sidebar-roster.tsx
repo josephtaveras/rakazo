@@ -1,3 +1,5 @@
+// Modified in this fork to show the status of visible bots.
+
 import { i18n } from "@lingui/core";
 import { plural, t } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -38,6 +40,7 @@ import { useEventListener } from "../../../lib/use-event-listener";
 import type { ChatMenuState } from "../chat/chat-context-menu";
 import { ChatMenu } from "../chat/chat-context-menu";
 import { useRedrawAtMidnight } from "../chat/use-redraw-at-midnight";
+import { MissionControl } from "./mission-control";
 import { SidebarSpace } from "./sidebar-space";
 import type { sidebarGroupsForSpaces } from "./space-sidebar";
 import type { useSidebarView } from "./use-sidebar-view";
@@ -786,6 +789,30 @@ export function SidebarRoster({
           onValueChange={(value) => setFilter(picker.organizationId(value))}
         />
       ) : null}
+      {!mini && !searching && (
+        <MissionControl
+          openSpaceChat={openSpaceChat}
+          bots={sidebarGroups.flatMap((group) =>
+            group.bots
+              .filter((item) => item.kind === "bot" || item.chat.pendingRequestCount)
+              .map((item) => ({
+                id: item.chat.id,
+                spaceId: item.chat.spaceId,
+                name: item.chat.name,
+                group: item.kind === "group",
+                pendingRequestCount: item.chat.pendingRequestCount,
+                pendingRequestMessageId: item.chat.pendingRequestMessageId,
+                status: item.kind === "bot" ? item.chat.status : "idle",
+                threadStatus: item.kind === "bot" ? item.chat.threadStatus : undefined,
+                origin: inbox.labels.get(item.chat.spaceId),
+                error:
+                  item.kind === "bot" &&
+                  (rosterHasUndismissedRunError(item.chat.runErrorId, dismissedRunErrorIds) ||
+                    (active?.id === item.chat.id && Boolean(displayedRunError))),
+              })),
+          )}
+        />
+      )}
       {renderGroups(grouped ? sidebarGroups.filter(combined) : sidebarGroups)}
       {[...spaceGroups].map(([spaceId, groups]) => {
         const first = groups[0]!;

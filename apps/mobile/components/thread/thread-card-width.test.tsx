@@ -1188,38 +1188,49 @@ describe("thread cards", () => {
     expect(container.textContent).toContain("Running");
   });
 
-  it("stops a background helper from its saved card, and shows it as stopped", async () => {
-    const helper = (id: string, status: "running" | "failed", result?: string) =>
-      ({
-        id,
-        role: "bot",
-        botId: "bot-1",
-        blocks: [{ kind: "subagent", agentId: id, name: "scout", task: "venues", status, result }],
-      }) as MobileMessage;
-    const stopButton = () =>
-      [...container.querySelectorAll("button")].find((node) => node.textContent === "Stop");
-    const show = (message: MobileMessage) =>
-      act(() =>
-        root.render(
-          <Bubble botId="bot-1" sideThreadId="side" bots={[]} message={message} actionProps={{}} />,
+  it.each([undefined, "side"])(
+    "stops a saved helper and shows it as stopped (side thread %s)",
+    async (sideThreadId) => {
+      const helper = (id: string, status: "running" | "failed", result?: string) =>
+        ({
+          id,
+          role: "bot",
+          botId: "bot-1",
+          blocks: [
+            { kind: "subagent", agentId: id, name: "scout", task: "venues", status, result },
+          ],
+        }) as MobileMessage;
+      const stopButton = () =>
+        [...container.querySelectorAll("button")].find((node) => node.textContent === "Stop");
+      const show = (message: MobileMessage) =>
+        act(() =>
+          root.render(
+            <Bubble
+              botId="bot-1"
+              sideThreadId={sideThreadId}
+              bots={[]}
+              message={message}
+              actionProps={{}}
+            />,
+          ),
+        );
+      show(helper("subagent:live", "running"));
+      expect(stopButton()).toBeUndefined();
+      show(helper("card-1", "running"));
+      act(() => stopButton()?.click());
+      await vi.waitFor(() =>
+        expect(rpc).toHaveBeenCalledExactlyOnceWith(
+          "threads/stopHelper",
+          { botId: "bot-1", sideThreadId, messageId: "card-1" },
+          expect.anything(),
         ),
       );
-    show(helper("subagent:live", "running"));
-    expect(stopButton()).toBeUndefined();
-    show(helper("card-1", "running"));
-    act(() => stopButton()?.click());
-    await vi.waitFor(() =>
-      expect(rpc).toHaveBeenCalledExactlyOnceWith(
-        "threads/stopHelper",
-        { botId: "bot-1", sideThreadId: "side", messageId: "card-1" },
-        expect.anything(),
-      ),
-    );
-    show(helper("card-1", "failed", "stopped"));
-    expect(container.textContent).toContain("Stopped");
-    expect(container.textContent).not.toContain("Failed");
-    expect(stopButton()).toBeUndefined();
-  });
+      show(helper("card-1", "failed", "stopped"));
+      expect(container.textContent).toContain("Stopped");
+      expect(container.textContent).not.toContain("Failed");
+      expect(stopButton()).toBeUndefined();
+    },
+  );
 
   it("folds a helper card to one line of the task until it is pressed, across its saved message", () => {
     const message = {

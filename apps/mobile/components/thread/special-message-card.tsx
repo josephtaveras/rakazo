@@ -2,6 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown, useNativeLinkConfirm } from "@rakazo/chat-ui/native";
 import type { MessageBlock, RpcInput } from "@rakazo/contracts";
 import { cloudAgentHttpsUrl, helperCardState, displayName as safeDisplayName } from "@rakazo/core";
+import { helperStatusLabel } from "@rakazo/i18n/working-label";
 import { typeScale } from "@rakazo/ui-tokens";
 import { useEffect, useRef, useState } from "react";
 import type { ViewInstance } from "react-native";
@@ -91,7 +92,7 @@ function HelperMessageCard({
     onFailed: (error) => Alert.alert(t`Could not stop`, errorText(error)),
   });
   const running = special.status === "running";
-  const { stopped, failed, body } = helperCardState(special);
+  const { failed, body } = helperCardState(special);
   return (
     <Pressable
       {...actionProps}
@@ -146,7 +147,7 @@ function HelperMessageCard({
                 gap: 6,
               }}
             >
-              {running && !helperReducedMotion ? (
+              {running && !special.queued && !helperReducedMotion ? (
                 <ActivityIndicator size="small" color={tokens.mutedForeground} />
               ) : (
                 <NativeSymbol
@@ -174,15 +175,7 @@ function HelperMessageCard({
                   ...typeScale.caption,
                 }}
               >
-                {running
-                  ? t`Running`
-                  : stopped
-                    ? t`Stopped`
-                    : special.status === "failed"
-                      ? t`Failed`
-                      : special.status === "completed"
-                        ? t`Completed`
-                        : special.status}
+                {helperStatusLabel(special)}
               </Text>
               <Animated.View style={helperChevronStyle}>
                 <NativeSymbol

@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import type { AgentRunRequest, SemanticMemoryResult } from "@rakazo/adapter-kit";
 import { isModelImageBlock } from "@rakazo/contracts";
 import {
@@ -36,6 +37,7 @@ import {
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
 import { mapTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
+import { isRecoveryTurn, isReviewTurn } from "../../tasks/background-helpers.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
 import { isUserProgressClientNonce } from "../lifecycle/user-progress.js";
 import { loadCurrentTurnImages } from "../turn/run-turn-images.js";
@@ -384,6 +386,8 @@ export async function loadTurnContext(
   // owner-facing chat message. Requests and questions still need an answer.
   const allowSilentPeerMessage = botMessageAllowsSilence(peerMessage?.intent);
   const allowSilentEmptyRun =
+    isReviewTurn(run) ||
+    isRecoveryTurn(run) ||
     allowSilentPeerMessage ||
     messagingChannelRun ||
     runAllowsSilentEmpty(run.trigger) ||

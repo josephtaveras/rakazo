@@ -102,6 +102,7 @@ function withFallback<
     run: bind(provider),
     originReader: provider === originReader,
     busyUntil: 0,
+    probing: false,
   }));
   const availableAt = (attempt: (typeof attempts)[number]) =>
     Math.max(
@@ -113,11 +114,21 @@ function withFallback<
     for (const attempt of attempts) {
       context.signal.throwIfAborted();
       request.signal?.throwIfAborted();
-      if (now() < availableAt(attempt)) continue;
+      const until = availableAt(attempt);
+      if (now() < until || attempt.probing) continue;
+      // Let one search probe a recovering provider while siblings use the next source.
+      const probe = operation === "search" && until > 0;
+      if (probe) attempt.probing = true;
       try {
+        getLogger().info(`web.${operation}.provider_attempt`, { "web.provider": attempt.id });
         const result = await attempt.run(request, context);
         context.signal.throwIfAborted();
         request.signal?.throwIfAborted();
+        if (probe) {
+          attempt.busyUntil = 0;
+          if ((providerCooldowns?.get(attempt.provider) ?? 0) <= until)
+            providerCooldowns?.delete(attempt.provider);
+        }
         return result;
       } catch (error) {
         context.signal.throwIfAborted();
@@ -149,13 +160,23 @@ function withFallback<
             "web.retry_after_ms": busy?.retryAfterMs,
           },
         );
+      } finally {
+        if (probe) attempt.probing = false;
       }
     }
     context.signal.throwIfAborted();
     request.signal?.throwIfAborted();
+    if (operation === "search" && lastError !== undefined) {
+      const retryAfterMs = Math.max(1, Math.min(...attempts.map(availableAt)) - now());
+      if (!(lastError instanceof WebProviderBusyError) || lastError.retryAfterMs !== retryAfterMs)
+        throw new WebProviderBusyError(
+          "All configured web providers are temporarily unavailable.",
+          { retryAfterMs, cause: lastError },
+        );
+    }
     if (lastError !== undefined) throw lastError;
     throw new WebProviderBusyError("All configured web providers are temporarily unavailable.", {
-      retryAfterMs: Math.max(0, Math.min(...attempts.map(availableAt)) - now()),
+      retryAfterMs: Math.max(1, Math.min(...attempts.map(availableAt)) - now()),
     });
   };
 }

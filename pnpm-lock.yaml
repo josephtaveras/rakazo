@@ -226,6 +226,7 @@ patchedDependencies:
   '@daytona/sdk@0.231.0': be20f564803927f198847254014fd3feb6727d2d94242889a2448d753448dbb5
   '@electron/asar@3.4.1': 396ca9094103421a2eaf7acac112400624168df3baf9ffaf2d98d3cbc6fd00bd
   '@expo/ui@58.1.1': fc26372aa5caa22e1c2d62c302cb62f39ad6093924396ae49d911b925f210541
+  '@spectrum-ts/core@10.0.0': ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519
   dockerode@5.0.1: 403e430f65af44de0d8ed7b581ae29cdd3430136633fc357769a9d8a0ce50810
   domutils@4.1.2: 3178c25524213821e69e27dff5e5a7dae098e1bcf8df20e0afdc3c5b55dc4f8b
   eas-cli@27.5.0: da482a1922acfa0a0a0c6dfba1ceae3ced2a6dbe6149bcf578adb2a9e1de7f20
@@ -18633,8 +18634,8 @@ snapshots:
   '@photon-ai/chat-adapter-imessage@3.2.1(@opentelemetry/api@1.10.0)(chat@4.49.0(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(zod@4.6.7(patch_hash=289c9c22eb38400a627c1552516c94baad0a7df2bf272de26e772e32de4856fd)))(supports-color@8.1.1)(typescript@7.0.2)(zod@4.6.7(patch_hash=289c9c22eb38400a627c1552516c94baad0a7df2bf272de26e772e32de4856fd))':
     dependencies:
       '@chat-adapter/shared': 4.49.0(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(zod@4.6.7(patch_hash=289c9c22eb38400a627c1552516c94baad0a7df2bf272de26e772e32de4856fd))
-      '@spectrum-ts/core': 10.0.0(supports-color@8.1.1)(typescript@7.0.2)
-      '@spectrum-ts/imessage': 10.0.0(@spectrum-ts/core@10.0.0(supports-color@8.1.1)(typescript@7.0.2))(supports-color@8.1.1)(typescript@7.0.2)
+      '@spectrum-ts/core': 10.0.0(patch_hash=ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519)(supports-color@8.1.1)(typescript@7.0.2)
+      '@spectrum-ts/imessage': 10.0.0(@spectrum-ts/core@10.0.0(patch_hash=ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519)(supports-color@8.1.1)(typescript@7.0.2))(supports-color@8.1.1)(typescript@7.0.2)
       chat: 4.49.0(@opentelemetry/api@1.10.0)(supports-color@8.1.1)(zod@4.6.7(patch_hash=289c9c22eb38400a627c1552516c94baad0a7df2bf272de26e772e32de4856fd))
       mime-types: 3.0.2
     transitivePeerDependencies:
@@ -19987,7 +19988,7 @@ snapshots:
 
   '@socket.io/component-emitter@3.1.2': {}
 
-  '@spectrum-ts/core@10.0.0(supports-color@8.1.1)(typescript@7.0.2)':
+  '@spectrum-ts/core@10.0.0(patch_hash=ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519)(supports-color@8.1.1)(typescript@7.0.2)':
     dependencies:
       '@photon-ai/otel': 3.8.3(supports-color@8.1.1)
       '@photon-ai/proto': 0.2.4
@@ -20001,11 +20002,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@spectrum-ts/imessage@10.0.0(@spectrum-ts/core@10.0.0(supports-color@8.1.1)(typescript@7.0.2))(supports-color@8.1.1)(typescript@7.0.2)':
+  '@spectrum-ts/imessage@10.0.0(@spectrum-ts/core@10.0.0(patch_hash=ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519)(supports-color@8.1.1)(typescript@7.0.2))(supports-color@8.1.1)(typescript@7.0.2)':
     dependencies:
       '@photon-ai/advanced-imessage': 1.0.0
       '@photon-ai/otel': 3.8.3(supports-color@8.1.1)
-      '@spectrum-ts/core': 10.0.0(supports-color@8.1.1)(typescript@7.0.2)
+      '@spectrum-ts/core': 10.0.0(patch_hash=ec3d180f8636e475b23f4f0e5df33f2ebf16643c9a54a3fa6de065d184e77519)(supports-color@8.1.1)(typescript@7.0.2)
       lru-cache: 11.5.3
       marked: 18.1.2
       typescript: 7.0.2

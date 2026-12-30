@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { sliceWellFormed, textBoundary } from "@rakazo/core";
 import { redactKeptToolText } from "../../integrations/connector-safety.js";
 import {
@@ -6,6 +7,27 @@ import {
   TOOL_RESULT_UNAVAILABLE,
   toolResultRecoveryNotice,
 } from "./tool-result-recovery.prompt.js";
+
+// Built-in tools with no way to read on from a shortened result. Running a paid one again costs more.
+const RECOVERABLE_BUILTINS: ReadonlySet<string> = new Set([
+  "collections",
+  "list_files",
+  "list_reminders",
+  "paid_request",
+  "read_mac_mail",
+  "read_mac_messages",
+  "read_note",
+  "read_phone_call",
+  "save_page",
+  "scratchpad_list",
+  "service_call",
+  "task_catalog",
+  "web_fetch",
+]);
+
+export function supportsResultRecovery(tool: ConnectorTool) {
+  return !!tool.route || RECOVERABLE_BUILTINS.has(tool.name);
+}
 
 const RESULT_MAX_BYTES = 1_000_000;
 const ATTEMPT_MAX_BYTES = 4_000_000;

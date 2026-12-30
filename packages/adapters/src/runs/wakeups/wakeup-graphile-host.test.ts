@@ -879,7 +879,11 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     const processListeners = process.listeners("unhandledRejection");
     process.removeAllListeners("unhandledRejection");
     const unhandled = deferred<unknown>();
-    process.once("unhandledRejection", unhandled.resolve);
+    let failedTask: Promise<unknown> | undefined;
+    process.once("unhandledRejection", (reason, task) => {
+      failedTask = task;
+      unhandled.resolve(reason);
+    });
     try {
       first.rejectLife(new Error("runner exploded"));
       await expect(unhandled.promise).resolves.toMatchObject({ message: "runner exploded" });
@@ -890,7 +894,16 @@ describe("GraphileJobWorkerHost runner lifecycle", () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(host.jobsDownSince()).toBeDefined();
 
-    await host.stop();
+    // Shutdown joins the failed supervisor after the process has seen its fatal error.
+    const handled = deferred<{ task: Promise<unknown> }>();
+    const onHandled = (task: Promise<unknown>) => handled.resolve({ task });
+    process.once("rejectionHandled", onHandled);
+    try {
+      await host.stop();
+      expect((await handled.promise).task).toBe(failedTask);
+    } finally {
+      process.off("rejectionHandled", onHandled);
+    }
   });
 
   it("reports a workload down while its runner relaunches and live once it is back", async () => {

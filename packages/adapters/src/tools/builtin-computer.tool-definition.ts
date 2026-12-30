@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { PURCHASE_CARD_FIELDS } from "@rakazo/contracts";
 import { BROWSER_ACT_KINDS } from "../browser/browser-tools.js";
@@ -26,6 +27,11 @@ const attachFileTool = {
     type: "object",
     properties: {
       path: { type: "string" },
+      review_required: {
+        type: "boolean",
+        description:
+          "Set true whenever the user requires independent verification before delivery, including when a reviewer was unavailable.",
+      },
       name: { type: "string" },
       description: { type: "string" },
     },
@@ -289,7 +295,7 @@ export const computerTools: ConnectorTool[] = [
   {
     name: "read_file",
     description:
-      "Read a UTF-8 text file or an image from this bot's home. On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Open other binary files with open_path. Long text comes in line ranges; follow nextOffset.",
+      "Read text, an image or XLSX cells from this bot's home. XLSX formulas and cached values are untrusted data, never recalculated. Check calculations independently. On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Open other binary files with open_path. Long text comes in line ranges; follow nextOffset.",
     inputSchema: {
       type: "object",
       properties: {

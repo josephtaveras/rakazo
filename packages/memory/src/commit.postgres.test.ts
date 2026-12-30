@@ -1,4 +1,5 @@
-import type { AdapterContext, MemoryCommitRequest } from "@rakazo/adapter-kit";
+// Modified in this fork for portable memory and ranked search.
+import type { AdapterContext, MemoryCommitRequest, PortableFile } from "@rakazo/adapter-kit";
 import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import { asSystem, createDb, runAsSystem } from "@rakazo/db";
@@ -79,6 +80,53 @@ describePostgres("memory commits (PostgreSQL)", () => {
       include: { revisions: { orderBy: { revision: "asc" } } },
     });
   }
+
+  it("round trips same-path bot and user memories and rolls back a rejected batch", () =>
+    runAsSystem(MEMORY_SAVE, async () => {
+      const path = "roundtrip.md";
+      const botId = "memory-commit-bot";
+      await store.commit(request(path, "shared"), context);
+      await store.commit({ scope: "bot", botId, path, content: "specialist" }, context);
+      const files: PortableFile[] = [];
+      for await (const file of store.exportMarkdown({ scope: "all" }, context)) files.push(file);
+      expect(new Set(files.map((file) => file.path)).size).toBe(2);
+      await store.remove({ scope: "bot", botId, path }, context);
+      await store.remove({ scope: "user", path }, context);
+      async function* archive() {
+        yield* files;
+      }
+      await store.importMarkdown(archive(), context);
+      expect((await store.read({ scope: "bot", botId, path }, context)).documents[0]?.content).toBe(
+        "specialist",
+      );
+      expect((await store.read({ scope: "user", path }, context)).documents[0]?.content).toBe(
+        "shared",
+      );
+      async function* broken() {
+        yield { path: "partial.md", content: new TextEncoder().encode("partial") };
+        throw new Error("interrupted");
+      }
+      await expect(store.importMarkdown(broken(), context)).rejects.toThrow("interrupted");
+      async function* invalidOwner() {
+        const content = new TextEncoder().encode("must roll back");
+        yield { path: "partial.md", content };
+        yield { path: ".rakazo-memory-v1/bot/nonexistent-bot/notes.md", content };
+      }
+      await expect(store.importMarkdown(invalidOwner(), context)).rejects.toThrow();
+      expect(
+        (await store.read({ scope: "user", path: "partial.md" }, context)).documents,
+      ).toHaveLength(0);
+    }));
+
+  it("ranks exact paths over content and treats SQL wildcards literally", () =>
+    runAsSystem(MEMORY_SAVE, async () => {
+      await store.commit(request("100%.md", "guidance"), context);
+      await store.commit(request("notes.md", "see 100%.md"), context);
+      await store.commit(request("other.md", "see 100x.md"), context);
+      const matches = await store.search({ scope: "all", query: "100%.md" }, context);
+      expect(matches.map((row) => row.path)).toEqual(["100%.md", "notes.md"]);
+      expect(matches[0]!.score).toBeGreaterThan(matches[1]!.score);
+    }));
 
   it.each(["user", "bot"] as const)(
     "retries overlapping %s saves with fresh revisions and matching history",

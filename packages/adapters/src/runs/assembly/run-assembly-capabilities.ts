@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { disabledBuiltinToolSet } from "@rakazo/contracts";
@@ -69,7 +70,7 @@ import {
   currentTurnFilesInstruction,
   recentThreadFilesInstruction,
 } from "../../storage/thread-artifacts.prompt.js";
-import { helperToolAllowed } from "../../tasks/background-helpers.js";
+import { helperToolAllowed, restrictedHelper } from "../../tasks/background-helpers.js";
 import { TASK_CATALOG_GUIDANCE } from "../../tasks/task-catalog.prompt.js";
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
@@ -215,6 +216,7 @@ export async function startTurnModel(
     {
       provider: selectedProvider,
       id: selectedModelId,
+      research: hold.helperRole === "researcher" && !modelChoice.modelProvider,
       credential: selected.credential,
       connectionId: selected.connectionId,
       fixedPersonalConnection: selected.fixedPersonalConnection,
@@ -853,11 +855,10 @@ export async function selectRunTools(
       emailInbox,
       emailClaimable: Boolean(deps.inboundEmailDomain) && !emailName && run.userId === bot.userId,
       emailSend: Boolean(deps.email),
-    }).filter((tool) => helperToolAllowed(tool.name, run.trigger)),
-    // Cross-owner agent connections only exist for chat-linked bots. The chat link is its
-    // creator's, and a connected agent's messages run as them, so only their runs may
-    // open, approve or use one.
-    ...(run.userId === bot.userId &&
+    }).filter((tool) => helperToolAllowed(tool.name, run.trigger, run.clientNonce)),
+    // Connected agents act as the chat link's creator. Only that owner's runs may use them.
+    ...(!restrictedHelper(run) &&
+    run.userId === bot.userId &&
     !privateMemberUserId &&
     !nonOwnerMessagingRun &&
     offersAgentConnectionTools({
@@ -871,10 +872,12 @@ export async function selectRunTools(
   const strategicBuiltins = isPersonalCheckIn(run)
     ? []
     : filterStrategicInitiativeTools(builtins, run);
-  const exposedConnectorTools = discovered.flatMap((tool) => {
-    const name = dispatchToolName(tool);
-    return name ? [{ ...tool, name }] : [];
-  });
+  const exposedConnectorTools = restrictedHelper(run)
+    ? []
+    : discovered.flatMap((tool) => {
+        const name = dispatchToolName(tool);
+        return name ? [{ ...tool, name }] : [];
+      });
   const strategicConnectorTools = isPersonalCheckIn(run)
     ? exposedConnectorTools.filter((tool) =>
         connectedPlugins.some(

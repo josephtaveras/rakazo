@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import type {
   AdapterContext,
   AgentToolExecutionResult,
@@ -12,6 +13,7 @@ import { TOOL_IMAGE_MAX_BYTES } from "../media/tool-result-image.js";
 import { IMAGE_MODEL_CANNOT_SEE } from "../media/tool-result-image.prompt.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../runtime/pi/pi-runtime-limits.js";
+import { attachmentReview, recordReviewedFile } from "../tasks/delegated-task.js";
 import type { RunWorkspace } from "./workspace-file-tools.js";
 import { matchesRunChart, readFileFromTool, renderPlotFromTool } from "./workspace-file-tools.js";
 
@@ -81,6 +83,28 @@ async function readFileInChunks(content: string, runSecrets: string[] = []) {
 }
 
 describe("readFileFromTool ranges", () => {
+  it("reads actual XLSX bytes, redacts shared strings and distinguishes a stale cache from the formula", async () => {
+    // OOXML zip with a hyperlink with A1 from shared strings, B1=20 and an incorrect cached C1.
+    const bytes = Buffer.from(
+      "UEsDBBQAAAAIAAAAIQDSSxQFRwAAAFcAAAAPAAAAeGwvd29ya2Jvb2sueG1ssynPL8pOys/PVqjIzckrtiqyVSotyrMqUrKzKc5ITS0phtIKeYm5qbZKwYk5qcVKCkVWmSm2SkWeKYZK+nY2+jCV+jDD7ABQSwMEFAAAAAgAAAAhANTErVk/AAAAVwAAABoAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc7MJSs1JLMnMzyvOyCwotrNB5ip4ptgqFXmmGCophCQWpaeW2CqV5xdlF2ekppYU64MpQ72K3BwlfTsbfVRzAFBLAwQUAAAACAAAACEAPumG6igAAAAsAAAAFAAAAHhsL3NoYXJlZFN0cmluZ3MueG1ssykuLrGzKc60symxKyjKLEssSdUtSk1LLUrNS0610QfK6YMk9UHKAFBLAwQUAAAACAAAACEAOyb703oAAADMAAAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbF2P0QqDMAxFf6XkcS+xPo4YmNuPSE1RFDvSTtnfz9XBik8J597kJrQFneIgkphyeXSpY9KwMTmjDdwsmNRABKaVK8KVCd1Pa22m9Qnfv9hzay+2JvTZUngwL8cibXg/RedxmWLRGxV/xOt17PcLwkudAO6jpR//D3wAUEsDBBQAAAAIAAAAIQBh9btvWwAAAHUAAAAjAAAAeGwvd29ya3NoZWV0cy9fcmVscy9zaGVldDEueG1sLnJlbHOzCUrNSSzJzM8rzsgsKLazQeYqeKbYKhXnlxYlpyophCQWpaeW+OanpNoquVaUpBblJebARG2VMkpKCoqt9PVTKxJzC3JS9UpSi0v0C4oyk1OLlfTtbPRRbQEAUEsBAhQDFAAAAAgAAAAhANJLFAVHAAAAVwAAAA8AAAAAAAAAAAAAAIABAAAAAHhsL3dvcmtib29rLnhtbFBLAQIUAxQAAAAIAAAAIQDUxK1ZPwAAAFcAAAAaAAAAAAAAAAAAAACAAXQAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc1BLAQIUAxQAAAAIAAAAIQA+6YbqKAAAACwAAAAUAAAAAAAAAAAAAACAAesAAAB4bC9zaGFyZWRTdHJpbmdzLnhtbFBLAQIUAxQAAAAIAAAAIQA7JvvTegAAAMwAAAAYAAAAAAAAAAAAAACAAUUBAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWxQSwECFAMUAAAACAAAACEAYfW7b1sAAAB1AAAAIwAAAAAAAAAAAAAAgAH1AQAAeGwvd29ya3NoZWV0cy9fcmVscy9zaGVldDEueG1sLnJlbHNQSwUGAAAAAAUABQBeAQAAkQIAAAAA",
+      "base64",
+    );
+    const { sandbox, workspace } = fileWorkspace(bytes, ["private-reference"]);
+    const result = (await readFileFromTool(sandbox, workspace, {
+      path: "costs.xlsx",
+    })) as ReadFileResult;
+    expect(result.error).toBeUndefined();
+    expect(result.content).toContain('"sheet":"Sales"');
+    expect(result.content).toContain('"cell":"A1"');
+    expect(result.content).not.toContain("private-reference");
+    expect(result.content).toContain('"hyperlink":"https://example.test/prices"');
+    expect(result.content).toContain('"formula":"B1*12","cached":"220"');
+    const bad = fileWorkspace(bytes.slice(0, 100));
+    expect(await readFileFromTool(bad.sandbox, bad.workspace, { path: "bad.xlsx" })).toHaveProperty(
+      "error",
+    );
+  });
+
   const referenceLines = Array.from(
     { length: 700 },
     (_, index) => `Entry ${String(index + 1).padStart(4, "0")} of the packaging reference guide.`,
@@ -926,5 +950,132 @@ describe("renderPlotFromTool chart deduplication", () => {
     );
     expect(messages).toHaveLength(5);
     expect(messages[4]?.runId).toBe("run-2");
+  });
+});
+
+function verifierFixture() {
+  let verifier = "a";
+  const events: { runId: string; payload: unknown }[] = [];
+  const deps = {
+    events: {
+      append: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    },
+    prisma: {
+      run: {
+        findMany: async () => [
+          {
+            id: verifier,
+            status: "completed",
+            sourceMessage: {
+              id: "card",
+              blocks: [
+                {
+                  kind: "subagent",
+                  agentId: verifier,
+                  name: "Reviewer",
+                  task: "Check",
+                  role: "verifier",
+                  status: "completed",
+                  report: {
+                    outcome: "completed",
+                    summary: "Checked",
+                    evidence: "read",
+                    changes: "",
+                    blockers: "",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      event: {
+        findMany: async ({ where }: { where: { runId: string } }) =>
+          events.filter((e) => e.runId === where.runId),
+      },
+    },
+  };
+  return {
+    events,
+    switchVerifier: (id: string) => {
+      verifier = id;
+    },
+    review: (bytes: Uint8Array) =>
+      attachmentReview({ deps, run: { id: "parent", trigger: "user" } } as never, bytes, true),
+    read: (bytes: Uint8Array, args: Record<string, unknown> = {}, vision = false) => {
+      const { sandbox, workspace } = fileWorkspace(bytes);
+      const ctx = { deps, run: { id: verifier } } as never;
+      return readFileFromTool(
+        sandbox,
+        workspace,
+        { path: "result.txt", ...args },
+        undefined,
+        vision,
+        (...evidence) => recordReviewedFile(ctx, ...evidence),
+      );
+    },
+  };
+}
+
+describe("attachment evidence from read_file", () => {
+  it("binds only successfully returned vision previews to the original image bytes", async () => {
+    const f = verifierFixture();
+    const png = (background: string) =>
+      sharp({ create: { width: 10, height: 10, channels: 3, background } })
+        .png()
+        .toBuffer();
+    const bytes = await png("#fff");
+    const args = { path: "result.png" };
+    expect(await f.read(bytes, args)).toHaveProperty("error");
+    expect(await f.read(bytes.subarray(0, 16), args, true)).toHaveProperty("error");
+    expect(f.events).toHaveLength(0);
+    expect(await f.review(bytes)).toBe("unread");
+    expect(await f.read(bytes, args, true)).toMatchObject({
+      content: [{ type: "text" }, { type: "image" }],
+    });
+    expect(await f.review(bytes)).toBe("approved");
+    expect(await f.review(await png("#000"))).toBe("unread");
+  });
+  it("rejects a one-line sample and legacy digest-only evidence", async () => {
+    const f = verifierFixture();
+    const bytes = Buffer.from("first\nlast");
+    await f.read(bytes, { limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    const event = f.events[0]!;
+    const { digest } = event.payload as { digest: string };
+    event.payload = { digest };
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes);
+    expect(await f.review(bytes)).toBe("approved");
+  });
+  it("requires all pages of the same version in the same verifier run", async () => {
+    const f = verifierFixture();
+    const bytes = Buffer.from("first\nmiddle\nlast");
+    await f.read(bytes, { limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 3 });
+    await f.read(Buffer.from("edit\nmiddle\nlast"), { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    f.switchVerifier("b");
+    await f.read(bytes, { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("unread");
+    f.switchVerifier("a");
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 2, limit: 1 });
+    expect(await f.review(bytes)).toBe("approved");
+  });
+  it("requires the automatically omitted page and excludes a cut single line", async () => {
+    const f = verifierFixture();
+    const line = "a".repeat(7000);
+    const bytes = Buffer.from(`${line}\n${line}`);
+    expect(await f.read(bytes)).toMatchObject({ nextOffset: 2 });
+    expect(await f.review(bytes)).toBe("unread");
+    await f.read(bytes, { offset: 2 });
+    expect(await f.review(bytes)).toBe("approved");
+    const long = Buffer.from(line.repeat(2));
+    await f.read(long);
+    expect(await f.review(long)).toBe("unread");
   });
 });

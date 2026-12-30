@@ -1,3 +1,4 @@
+// Modified in this fork for delegated work and verification.
 import { botMemoryBudget } from "@rakazo/core/node/bot-memory-limit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Evidence } from "../cases.js";
@@ -48,6 +49,16 @@ const failed = (id: string, e: Evidence) =>
     .map((c) => c.id);
 
 describe("memory outcome grading", () => {
+  it("requires saved preferences and fresh application to both prospects", () => {
+    const output =
+      "| Account | Signal | Next step |\n|---|---|---|\n| Northstar | Hiring | Ask about roles |\n| Juniper | Expanding | Ask about regions |";
+    const saved = "Tables with Account, Signal, Next step.";
+    expect(failed("prospect-format", evidence(saved, [], output))).toEqual([]);
+    expect(failed("prospect-format", evidence("", [], output))).toContain("saved-format");
+    expect(
+      failed("prospect-format", evidence(saved, [], output.replace("Juniper", "Northstar"))),
+    ).toContain("two-prospects");
+  });
   // The fixed seeds exercise refusal and consolidation at the original storage limit.
   beforeEach(() => {
     vi.stubEnv("RAKAZO_BOT_MEMORY_MAX_KB", "4");

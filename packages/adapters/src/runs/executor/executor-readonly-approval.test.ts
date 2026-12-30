@@ -455,6 +455,8 @@ function fixture({
       findMany: vi.fn(async () => []),
     },
     run: {
+      // The fixture has no other helpers competing for the bot's execution slots.
+      count: vi.fn(async () => 0),
       findFirst: vi.fn(
         async (_query?: {
           where?: { trigger?: { in?: string[] } };

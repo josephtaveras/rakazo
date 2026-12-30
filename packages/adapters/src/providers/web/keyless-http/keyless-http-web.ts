@@ -1,3 +1,4 @@
+// Modified in this fork to remove duplicate search hits before limiting results.
 import { Readability } from "@mozilla/readability";
 import type {
   AdapterContext,
@@ -18,7 +19,12 @@ import {
   pageWindow,
 } from "../../../web/web-limits.js";
 import type { ResolveHostname } from "../../../web/web-ssrf.js";
-import { decodeWebText, fetchSafeWebBytes, fetchSafeWebText } from "../../../web/web-ssrf.js";
+import {
+  decodeWebText,
+  fetchSafeWebBytes,
+  fetchSafeWebText,
+  WebHttpError,
+} from "../../../web/web-ssrf.js";
 
 export {
   clampMaxChars,
@@ -110,6 +116,19 @@ export class KeylessHttpWebProvider implements WebProvider {
       maxBytes: 1024 * 1024,
       userAgent: this.userAgent,
       signal: request.signal ?? context.signal,
+    }).catch((error: unknown) => {
+      // A block at the public search endpoint says nothing about access to a requested page.
+      if (
+        this.searchBackend === duckDuckGoHtmlSearchBackend &&
+        error instanceof WebHttpError &&
+        error.status === 403
+      ) {
+        throw new WebProviderBusyError(SEARCH_UNAVAILABLE, {
+          cause: error,
+          retryAfterMs: error.retryAfterMs,
+        });
+      }
+      throw error;
     });
     if (status !== 200) throw new WebProviderBusyError(SEARCH_UNAVAILABLE);
     return this.searchBackend.parse(body, maxResults);
@@ -159,6 +178,7 @@ export async function parseDuckDuckGoResults(
   const dom = new JSDOM(html, { url: DEFAULT_SEARCH_ENDPOINT });
   const document = dom.window.document;
   const results: WebSearchHit[] = [];
+  const seen = new Set<string>();
 
   for (const node of Array.from(document.querySelectorAll(".result"))) {
     const link = node.querySelector("a.result__a");
@@ -174,7 +194,11 @@ export async function parseDuckDuckGoResults(
       continue;
     }
     const snippet = normalizeWhitespace(node.querySelector(".result__snippet")?.textContent ?? "");
-    if (title && url) results.push({ title, url, snippet });
+    if (!title || !url) continue;
+    const key = JSON.stringify([url, title, snippet]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    results.push({ title, url, snippet });
     if (results.length >= maxResults) break;
   }
   if (

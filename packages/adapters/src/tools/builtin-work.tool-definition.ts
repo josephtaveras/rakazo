@@ -10,17 +10,17 @@ const scheduleCreateProperties = {
   prompt: {
     type: "string",
     description:
-      "Write standalone steps: data, actions, report. Prefer named connected tools, otherwise specify browser steps. Keep all standing preferences and swap/skip rules. Make temporary decisions conditional, e.g. skip an item only if out of stock.",
+      "Standalone data, actions and report. Prefer named tools, else browser steps. Keep preferences and swap/skip rules. Make temporary choices conditional.",
   },
-  timezone: { type: "string", description: "IANA timezone (default: the user's timezone)." },
+  timezone: { type: "string", description: "IANA zone (default user's)." },
   sendToMessagingApp: {
     type: "boolean",
-    description: "Also send final replies to the owner's linked messaging app (default on).",
+    description: "Send final replies to owner's linked messaging app (default on).",
   },
   inChat: {
     type: "boolean",
     description:
-      "False for reminders and independent jobs: run on time with recent messages and prior results. True only to continue work in this chat, which waits for the current turn.",
+      "False for reminders or independent jobs on time with recent messages and prior results. True continues this chat after the turn.",
   },
 };
 
@@ -118,7 +118,7 @@ const optionalRoutineEvents = { anyOf: [routineEventsSpec, ...blankScheduleTimin
 const startAtSpec = {
   type: "string",
   description:
-    "ISO date or datetime a repeating schedule starts; the first run is the first match at or after it. Without an offset, read in timezone. If you already did this period's work yourself, set startAt so the first run does not repeat it.",
+    "ISO date/time in timezone unless offset. First match on or after this. Skip work already done this period.",
 };
 
 const endAtDescription =
@@ -306,7 +306,7 @@ export const workTools: ConnectorTool[] = [
   {
     name: "schedule_update",
     description:
-      "Edit one of this bot's schedules, or another bot's by bot_id or exact bot_name, by routineId instead of cancelling and recreating it. Send only what changes: promptEdits for part of a prompt, not prompt. Timing fields replace the current timing; startAt alone moves the next run of the current repeat. active false pauses it. The result's changes lists each field that changed with its before and after; the prompt is returned only there, or its new length after promptEdits. A watch has no timing fields; everyMinutes changes how often it checks. For an MCP event watch, pass watch with kind mcp and the full mcpEvent to change its source, event or arguments. Omitted interval and quiet-check setting are kept. Providing contains or where replaces the payload filters; give an empty array or object to clear them. on replaces the routine's events; {} removes them.",
+      "Edit by routineId (optional bot_id or exact bot_name) instead of recreating. Send changes only. Use promptEdits for partial edits. changes reports before/after, prompt length only for edits. Timing replaces timing except startAt alone moves the next repeat. active false pauses. Watches use everyMinutes instead of timing. For MCP source, event or argument edits send watch kind mcp and full mcpEvent. Omitted interval and quiet settings persist. contains or where replaces filters ([] or {} clears). on replaces events ({} clears).",
     inputSchema: {
       type: "object",
       properties: {

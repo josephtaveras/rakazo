@@ -305,6 +305,50 @@ describe("retryWhileDatabaseUnavailable", () => {
 });
 
 describe("withAdapterQuerySuccess", () => {
+  it("orders reads, writes and release per transaction without blocking another connection", async () => {
+    const held = deferred<void>();
+    const started = deferred<void>();
+    const calls: string[] = [];
+    const adapter = await withAdapterQuerySuccess({
+      connect: async () => ({
+        queryRaw: async () => ({ rows: [], columnNames: [], columnTypes: [] }),
+        executeRaw: async () => 1,
+        startTransaction: async () => ({
+          queryRaw: async () => {
+            calls.push("read");
+            started.resolve();
+            await held.promise;
+            throw new Error("read failed");
+          },
+          executeRaw: async ({ sql }: { sql: string }) => {
+            calls.push(sql);
+            return 1;
+          },
+          commit: async () => {
+            calls.push("commit");
+          },
+          rollback: async () => {
+            calls.push("rollback");
+          },
+        }),
+      }),
+    } as unknown as Pick<PrismaPg, "connect">).connect();
+    const first = await adapter.startTransaction();
+    const second = await adapter.startTransaction();
+    const query = { sql: "write", args: [], argTypes: [] };
+    const read = first.queryRaw(query);
+    await started.promise;
+    const write = first.executeRaw(query);
+    const release = first.rollback();
+    await second.executeRaw({ ...query, sql: "independent" });
+    const beforeRelease = [...calls];
+    held.resolve();
+    await expect(read).rejects.toThrow("read failed");
+    await Promise.all([write, release]);
+    expect(beforeRelease).toEqual(["read", "independent"]);
+    expect(calls).toEqual(["read", "independent", "write", "rollback"]);
+  });
+
   it("records query success before async decryption so a mid-decrypt outage is not cleared", async () => {
     let monoClock = 1_000;
     const outage = new DatabaseOutage(

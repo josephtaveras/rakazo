@@ -40,6 +40,28 @@ const finished = {
 };
 
 describe("SubagentCard", () => {
+  it("keeps a queued helper stoppable without showing active work", () => {
+    const card = mountCard({ ...finished, status: "running", queued: true }, async () => {});
+    expect(card.toggle()?.textContent).toBe("writerQueued");
+    expect(card.toggle()?.querySelector(".animate-spin")).toBeNull();
+    expect(card.get("subagent-card")?.querySelectorAll("button")).toHaveLength(2);
+    card.unmount();
+  });
+  it.each([
+    ["completed", "Completed"],
+    ["blocked", "Blocked"],
+    ["requires_work", "Needs changes"],
+    ["completed_with_caveats", "Completed with caveats"],
+  ] as const)("shows the %s verdict before expansion", (outcome, label) => {
+    const report = { outcome, summary: "Review", evidence: "", changes: "", blockers: "" };
+    const card = mountCard({ ...finished, report });
+    expect(card.toggle()?.textContent).toBe(`writer${label}`);
+    expect(card.get("subagent-body")).toBeNull();
+    card.unmount();
+    const failed = mountCard({ ...finished, status: "failed", report });
+    expect(failed.toggle()?.textContent).toBe("writerFailed");
+    failed.unmount();
+  });
   it.each(["running", "completed", "failed"] as const)(
     "labels %s helpers and respects reduced motion",
     (status) => {

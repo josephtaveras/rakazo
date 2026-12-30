@@ -52,6 +52,7 @@ describe("listSpaceGroupsForSpaces", () => {
 
     await expect(repos.listSpaceGroupsForSpaces(["workspace-2"], "user-1")).resolves.toEqual([
       {
+        threadId: "thread-1",
         id: "group-1",
         spaceId: "workspace-2",
         name: "Support crew",

@@ -23,10 +23,9 @@ import { uniqueToolCallIdStream } from "../../runs/turn/tool-call-ids.js";
 import type { ComputerModeCheckpoint, TurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { restoreTurnCheckpoint, serializeTurnCheckpoint } from "../../runs/turn/turn-checkpoint.js";
 import { ContextBudgetError } from "../context/context-selection.js";
-import { projectReplayedToolResults } from "../context/replayed-tool-results.js";
+import { replayProjection } from "../context/replayed-tool-results.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
 import { createRuntimeContextPolicy, withLeadingUser } from "../context/runtime-context.js";
-import { turnHistorySignals } from "../context/turn-cache.js";
 import type { RejectedProviderRequest } from "../provider-request-shape.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
 import { withoutThinkingFrom } from "../thinking-signatures.js";
@@ -71,10 +70,10 @@ import {
   releaseToolCallBudget,
   toolCallBudgetFor,
 } from "./tools/pi-runtime-tools.js";
-import { turnBudget } from "./tools/turn-budget.js";
+import { handsOffBatch, isLookupBatch, turnBudget } from "./tools/turn-budget.js";
 import type { Upstream } from "./usage/pi-cache-observation.js";
-import { cacheObservation } from "./usage/pi-cache-observation.js";
 import { effectivePiCacheRetention } from "./usage/pi-cache-retention.js";
+import { logContextUsage } from "./usage/pi-context-usage.js";
 import { withPiTelemetry } from "./usage/pi-telemetry.js";
 import { observedPiStream } from "./usage/pi-usage.js";
 
@@ -249,6 +248,7 @@ export class PiAgentRuntime implements AgentRuntime {
         trackedBudget = toolCallBudgetFor(
           request.runId,
           typeof saved?.toolCallCount === "number" ? saved.toolCallCount : 0,
+          typeof saved?.newTokens === "number" ? saved.newTokens : 0,
         );
         const initialModelTarget: RuntimeModelTarget = {
           media: request.loadTurnMedia && turnMedia(request.loadTurnMedia, model, request.model),
@@ -332,18 +332,8 @@ export class PiAgentRuntime implements AgentRuntime {
             toolResultRecoveryNotice: host.toolResultRecovery?.notice,
           });
         let contextPolicy = contextPolicyFor(host.activeModel, saved?.cacheProof);
-        const replayBudget = Number(process.env.RAKAZO_REPLAYED_TOOL_TEXT_BUDGET_BYTES ?? 0);
-        const wireContext = (prepared: Context) =>
-          withLeadingUser(
-            host.toolResultRecovery && Number.isSafeInteger(replayBudget) && replayBudget > 0
-              ? projectReplayedToolResults(
-                  prepared,
-                  host.toolResultRecovery,
-                  replayBudget,
-                  request.verbatimMcpServers,
-                )
-              : prepared,
-          );
+        const project = replayProjection(request, host.toolResultRecovery);
+        const wireContext = (prepared: Context) => withLeadingUser(project(prepared));
         let sentContext: { context: Context; sourceLength: number } | undefined;
         const prepareContext = (
           ctx: Context,
@@ -375,28 +365,17 @@ export class PiAgentRuntime implements AgentRuntime {
             : request.staticInstructionsLength,
           onUsage: (usage: AgentUsage, upstream?: Upstream) => {
             contextPolicy.onUsage(usage, upstream);
+            budget.recordUsage(usage);
             const decision = contextPolicy.getDecision();
-            if (decision?.turnReuse) {
-              const { previousInputTokens, previousUpstream, ...diagnostic } = decision.turnReuse;
-              getLogger().info("model.turn_cache", {
-                ...diagnostic,
-                userTriggered: request.userTriggered,
-                operation: request.usageOperationKind ?? "answer",
-                api: activeStreamTarget.model.api,
-                strategy: decision.strategy,
-                ...turnHistorySignals(request.history),
-                droppedMessages: decision.droppedMessages,
-                truncatedToolResults: decision.truncatedToolResults,
-                // Log numeric buckets together. Keys containing "token" are secret-redacted.
-                ...cacheObservation(
-                  activeStreamTarget.model,
-                  usage,
-                  previousInputTokens,
-                  previousUpstream,
-                  upstream,
-                ),
-              });
-            }
+            if (decision)
+              logContextUsage(
+                request,
+                decision,
+                sentContext?.context,
+                activeStreamTarget.model,
+                usage,
+                upstream,
+              );
             if (decision)
               this.onContextDecision?.({
                 ...decision,
@@ -412,7 +391,11 @@ export class PiAgentRuntime implements AgentRuntime {
         const hasBackups = Boolean(request.fallbackModels?.length);
         let agent: Agent;
         let activeStreamTarget = host.activeModel;
-        const budget = turnBudget(host.toolCallBudget, request.wrapUpAfterToolCalls);
+        const budget = turnBudget(
+          host.toolCallBudget,
+          request.wrapUpAfterToolCalls,
+          request.wrapUpAfterTokens,
+        );
         let fallbackState: FallbackStreamState = {
           request,
           getActive: () => activeStreamTarget,
@@ -650,6 +633,7 @@ export class PiAgentRuntime implements AgentRuntime {
               mode === "computer",
             );
         }
+        let waitingForHelpers = false;
         agent = new Agent({
           sessionId: conversationSessionId(request.threadId, request.botId),
           steeringMode: "all",
@@ -717,8 +701,30 @@ export class PiAgentRuntime implements AgentRuntime {
             ) {
               return { action: "end" };
             }
+            const handoff = handsOffBatch(turn);
+            const progress =
+              !handoff && turn.toolResults.length && !signal.aborted
+                ? await request.delegatedTaskProgress?.(isLookupBatch(turn))
+                : undefined;
+            if (
+              !signal.aborted &&
+              !turnSignal?.aborted &&
+              !finishedShells &&
+              !host.pendingShells.length &&
+              !output.joiningReply &&
+              (handoff || progress === "handoff") &&
+              !agent.hasQueuedMessages()
+            ) {
+              const steering = await prepared.claimSteering();
+              if (steering) {
+                for (const message of steering) agent.steer(message);
+              } else {
+                waitingForHelpers = true;
+                return { action: "end" };
+              }
+            }
             if (turn.toolResults.length > 0 && !signal.aborted) {
-              const next = budget.afterTools();
+              const next = budget.afterTools(progress === "wrap");
               if (next?.action === "end") return next;
               appendLiveMemory(host, turn.toolResults);
               if (next) agent.steer({ role: "user", content: next.content, timestamp: Date.now() });
@@ -789,6 +795,7 @@ export class PiAgentRuntime implements AgentRuntime {
             tools,
             pendingToolCallId,
             toolCallCount: host.toolCallBudget.count,
+            newTokens: host.toolCallBudget.newTokens,
             computerMode,
             backupModel: backup,
             mainModelConfig: mode === "main" ? activeStreamTarget.config : mainTarget.config,
@@ -903,6 +910,7 @@ export class PiAgentRuntime implements AgentRuntime {
           }
         }
 
+        if (waitingForHelpers) output.finishDelegation();
         const { streamed, budgetExceeded, terminalMessage } = await output.finish(agent, {
           ignoredWrapUp: budget.ignoredWrapUp,
           fallbackState,
@@ -946,7 +954,11 @@ export class PiAgentRuntime implements AgentRuntime {
           );
           if (hint) request.onVisibleTurnCache(hint);
         }
-        queue.push(streamed.trim() ? { type: "done", text: streamed } : { type: "done" });
+        queue.push({
+          type: "done",
+          ...(streamed.trim() ? { text: streamed } : {}),
+          ...(waitingForHelpers ? { waitingForHelpers: true } : {}),
+        });
       } catch (error) {
         span?.setStatus({ status: "error" });
         const message = sanitizeError(error instanceof Error ? error.message : String(error));

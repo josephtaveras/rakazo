@@ -1,7 +1,8 @@
-import { Trans, useLingui } from "@lingui/react/macro";
+import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown, LinkifiedText } from "@rakazo/chat-ui/web";
 import type { ThreadMessage } from "@rakazo/contracts";
 import { helperCardState } from "@rakazo/core";
+import { helperStatusLabel } from "@rakazo/i18n/working-label";
 import { Button, Spinner } from "@rakazo/ui-web";
 import { ChevronRight, GitBranch, Square } from "lucide-react";
 import { createContext, use, useState } from "react";
@@ -19,19 +20,8 @@ export const HelperDetailsContext = createContext<{
 } | null>(null);
 
 export function HelperStatus({ block }: { block: SubagentBlock }) {
-  const { stopped, failed } = helperCardState(block);
   return (
-    <span className="shrink-0 text-body-sm text-muted-foreground">
-      {block.status === "running" ? (
-        <Trans>Running</Trans>
-      ) : stopped ? (
-        <Trans>Stopped</Trans>
-      ) : failed ? (
-        <Trans>Failed</Trans>
-      ) : (
-        <Trans>Completed</Trans>
-      )}
-    </span>
+    <span className="shrink-0 text-body-sm text-muted-foreground">{helperStatusLabel(block)}</span>
   );
 }
 
@@ -94,7 +84,7 @@ export function SubagentCard({
           <span dir="auto" className="min-w-0 truncate text-body-sm font-medium text-foreground">
             {block.name}
           </span>
-          {running ? (
+          {running && !block.queued ? (
             <Spinner aria-hidden className="size-3 shrink-0 motion-reduce:animate-none" />
           ) : null}
           <HelperStatus block={block} />

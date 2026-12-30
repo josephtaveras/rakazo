@@ -306,20 +306,27 @@ it("skips workspace file queueing and instructions in claimRunSteering when no c
   } as unknown as ExecutorDeps;
   const pendingTurnFiles: MessageBlock[][] = [];
 
-  const claimed = await claimRunSteering(
-    deps,
-    { threadId: "thread-1", botId: "bot-1", runId: "run-1", leaseOwner: "w-1", leaseFence: 1 },
-    [],
-    imageContext,
-    pendingTurnFiles,
-    { hasImages: false, computerAvailable: false },
-  );
+  const claim = (canDelegate: boolean) =>
+    claimRunSteering(
+      deps,
+      { threadId: "thread-1", botId: "bot-1", runId: "run-1", leaseOwner: "w-1", leaseFence: 1 },
+      [],
+      imageContext,
+      pendingTurnFiles,
+      { hasImages: false, computerAvailable: false, canDelegate },
+    );
+  const claimed = await claim(false);
 
   expect(pendingTurnFiles).toEqual([]);
   expect(claimed).toHaveLength(1);
   expect(claimed[0]?.text).toBe("See attached");
   expect(claimed[0]?.images).toEqual([{ name: "shot.png", mimeType: "image/png", data: png }]);
   expect(claimed[0]?.imageFileFallback).toBe(false);
+  const [forHelper] = await claim(true);
+  expect(forHelper?.text).toContain("art-doc");
+  expect(forHelper?.text).toContain("art-img");
+  expect(forHelper?.historyText).toBe("See attached");
+  expect(pendingTurnFiles).toEqual([]);
 });
 
 it("starts history image and step screenshot reads together and keeps both on their own turns", async () => {

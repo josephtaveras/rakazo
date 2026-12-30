@@ -120,6 +120,8 @@ export const BotSchema = z.object({
   preview: z.string(),
   status: z.string(),
   threadStatus: z.string().optional(),
+  pendingRequestMessageId: Id.optional(),
+  pendingRequestCount: z.number().int().nonnegative().optional(),
   runErrorId: Id.nullable().default(null),
   computerMode: ComputerModeSchema,
   updatedAt: z.string(),

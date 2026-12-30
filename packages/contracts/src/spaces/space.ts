@@ -12,6 +12,8 @@ import { PersonSchema } from "./person.js";
  * those bots access to the currently active space.
  */
 const SpaceBotSchema = ListedBotSchema.pick({
+  pendingRequestMessageId: true,
+  pendingRequestCount: true,
   id: true,
   spaceId: true,
   name: true,
@@ -39,6 +41,8 @@ const SpaceBotSchema = ListedBotSchema.pick({
 export type SpaceBot = z.infer<typeof SpaceBotSchema>;
 
 export const SpaceGroupSchema = GroupSchema.pick({
+  pendingRequestMessageId: true,
+  pendingRequestCount: true,
   id: true,
   spaceId: true,
   name: true,

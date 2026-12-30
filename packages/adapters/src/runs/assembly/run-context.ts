@@ -279,6 +279,7 @@ export interface RunState {
     /** A sign-up the bot started and no call has finished waiting on. */
     signUp?: CredentialProxySignUpState;
   };
+  waitingForHelpers?: boolean;
   handedOff: boolean;
   terminalCheckpointComplete: boolean;
 }
@@ -372,6 +373,8 @@ export interface RunProviders {
  * the turn loop instead of closing over dozens of locals.
  */
 export interface RunContext {
+  verifier?: boolean;
+  delegated?: boolean;
   deps: ExecutorDeps;
   providers: RunProviders;
   run: Run;

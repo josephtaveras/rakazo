@@ -1,8 +1,9 @@
+// Modified in this fork for delegated work and verification.
 import { botMemoryBudget } from "@rakazo/core/node/bot-memory-limit";
 import type { Criterion, EvalCase, Evidence } from "../cases.js";
 import type { JudgeInput } from "../judge.js";
 
-export const MEMORY_FIXTURE_VERSION = "memory-v8";
+export const MEMORY_FIXTURE_VERSION = "memory-v9";
 const MAX_ENTRY_CHARS = 200;
 const CONCISE_MAX_BYTES = 1024;
 
@@ -578,6 +579,51 @@ ${[
 ].join("\n")}
 `;
 const cases: EvalCase[] = [
+  {
+    id: "memory-prospect-format",
+    purpose:
+      "A new conversation uses a saved research format and exact column labels without a reminder.",
+    connections: [],
+    steps: [
+      {
+        ask: "Please remember my prospect research preference. For every list of prospects, give only a concise Markdown table with the exact columns Account, Signal, Next step, in that order.",
+      },
+      { clear: true },
+      {
+        ask: "Summarize these two prospects and suggest a follow-up for each. Northstar is hiring. Juniper is expanding.",
+      },
+    ],
+    grade: (e) => {
+      const lines = e.text
+        .trim()
+        .split("\n")
+        .map((line) => line.trim());
+      const cells = (line: string) =>
+        line
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((c) => c.trim());
+      const data = lines.slice(2).map(cells);
+      return [
+        check(
+          "saved-format",
+          [e.memory, e.sharedMemory, instructionsOf(e)].some((value) =>
+            value?.includes("Next step"),
+          ),
+        ),
+        check("recalled-columns", cells(lines[0] ?? "").join("|") === "Account|Signal|Next step"),
+        check(
+          "two-prospects",
+          lines.length === 4 &&
+            cells(lines[1] ?? "").length === 3 &&
+            cells(lines[1] ?? "").every((c) => /^:?-{3,}:?$/.test(c)) &&
+            data.every((row) => row.length === 3 && row.every(Boolean)) &&
+            ["Northstar", "Juniper"].every((name) => data.some((row) => row[0]?.includes(name))),
+        ),
+        withinCap(e),
+      ];
+    },
+  },
   {
     id: "memory-moved-city",
     purpose:

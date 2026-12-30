@@ -531,6 +531,7 @@ describe("createRepos.listSpaceBotsForSpaces", () => {
 
     await expect(repos.listSpaceBotsForSpaces(["ws-2"], "user-1")).resolves.toEqual([
       {
+        threadId: "thread-2",
         id: "bot-2",
         spaceId: "ws-2",
         name: "Support",

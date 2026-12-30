@@ -7,7 +7,7 @@ export const serviceTools: ConnectorTool[] = [
   {
     name: "web_search",
     description:
-      "Search the public web. Returns titles, URLs, snippets, and publication dates when known. Use when you need current information or links; follow with web_fetch to read a page. Does not need a computer.",
+      "Search the public web. Returns titles, URLs, snippets, and publication dates when known. Use when you need current information or links; follow with web_fetch to read a page. Does not need a computer. On cooldown use available sources or direct page reads. Never retry before retryAfterMs.",
     inputSchema: {
       type: "object",
       properties: {

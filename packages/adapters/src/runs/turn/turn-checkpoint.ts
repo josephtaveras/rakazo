@@ -67,6 +67,7 @@ export interface TurnCheckpoint {
   effectOccurrences?: Array<{ executionId: string; fingerprint: string; occurrence: number }>;
   /** Tool calls the turn made before it was saved; the resumed turn counts on from here. */
   toolCallCount?: number;
+  newTokens?: number;
   /** The reply so far, saved only when the turn was handed back between steps. */
   reply?: unknown;
   pendingWorkspaceSave?: string;

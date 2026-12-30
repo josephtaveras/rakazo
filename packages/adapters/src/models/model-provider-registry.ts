@@ -53,6 +53,7 @@ import {
   DIGITALOCEAN_TOKEN_ENV,
 } from "../providers/model/digitalocean/digitalocean-model-provider.js";
 import { groqRequestContextWindow } from "../providers/model/groq/request-budget.js";
+import { codexRequestContextWindow } from "../providers/model/openai-codex/request-budget.js";
 import { OpenRouterUsageLookup } from "./endpoints/openrouter-usage.js";
 
 /**
@@ -94,6 +95,7 @@ export interface ModelProviderDefinition {
     status: number | undefined,
     diagnostic: string | undefined,
     currentWindow: number,
+    estimateInput: () => number,
   ): number | undefined;
   /** Host credentials it can run on instead of a key, e.g. "AWS IAM". */
   hostCredentials?: {
@@ -192,6 +194,7 @@ export const modelProviders = {
     },
   },
   "openai-codex": {
+    requestContextWindow: codexRequestContextWindow,
     displayName: "OpenAI Codex",
     subscriptionName: subscriptionNames.codex.message,
     subscriptionNameId: subscriptionNames.codex.id,

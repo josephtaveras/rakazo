@@ -11,6 +11,7 @@ import {
 } from "./lazy-adapter.js";
 
 const fake = vi.hoisted(() => ({
+  stop: vi.fn(async () => undefined),
   created: [] as Record<string, unknown>[],
   listens: [] as { durationMs: number; signal: AbortSignal; options: WebhookOptions }[],
   chat: undefined as ChatInstance | undefined,
@@ -38,6 +39,7 @@ vi.mock("@photon-ai/chat-adapter-imessage", () => ({
   }: Record<string, unknown>) {
     fake.created.push(config);
     return {
+      app: { stop: fake.stop },
       userName: "imessage",
       initialize: fake.initialize,
       postMessage: fake.postMessage,
@@ -68,6 +70,24 @@ afterEach(() => {
 });
 
 describe("LazyPhotonAdapter", () => {
+  it("keeps outbound delivery until final disconnect and releases failed and retired clients", async () => {
+    const adapter = new LazyPhotonAdapter({ ...credentials, pollInboundMessages: false });
+    fake.initialize.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(adapter.initialize(chat)).rejects.toThrow("unavailable");
+    expect(fake.stop).toHaveBeenCalledTimes(1);
+    await adapter.initialize(chat);
+    await adapter.stopPolling();
+    await adapter.postMessage("imessage:any;-;+15550001111", "done");
+    expect(fake.stop).toHaveBeenCalledTimes(1);
+    expect(fake.created).toHaveLength(2);
+    await Promise.all([adapter.disconnect(), adapter.disconnect()]);
+    expect(fake.stop).toHaveBeenCalledTimes(2);
+    await adapter.initialize(chat);
+    expect(fake.created).toHaveLength(3);
+    await adapter.disconnect();
+    expect(fake.stop).toHaveBeenCalledTimes(3);
+  });
+
   it("loads Photon's adapter only when first used", async () => {
     const adapter = new LazyPhotonAdapter({ ...credentials, pollInboundMessages: false });
     expect(fake.created).toEqual([]);

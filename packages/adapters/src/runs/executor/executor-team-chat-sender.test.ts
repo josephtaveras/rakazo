@@ -93,16 +93,32 @@ async function teamChatRun(input: {
   const original = {
     ...run,
     id: "original",
+    status: "completed",
     sourceMessage: { id: "source-1", role: "user", blocks: [], threadId: "thread-1" },
     thread: { id: "thread-1", groupId: null, externalConversationId: "conversation-1" },
   };
-  if (input.delegated)
+  const helper = {
+    ...run,
+    id: "helper",
+    trigger: "helper",
+    status: "completed",
+    delegatedFromRunId: original.id,
+    threadId: "hidden-thread",
+    thread: { id: "hidden-thread", groupId: null },
+    sourceMessageId: "card",
+    sourceMessage: { id: "card", role: "bot", blocks: [], threadId: original.threadId },
+    botOutcomeReturnedAt: new Date(0),
+  };
+  if (input.delegated === "helper")
+    Object.assign(run, { ...helper, status: "queued", botOutcomeReturnedAt: null });
+  if (input.delegated === "helper_result")
     Object.assign(run, {
-      id: "delegated",
-      threadId: "hidden-thread",
       trigger: input.delegated,
-      delegatedFromRunId: "original",
+      delegatedFromRunId: helper.id,
+      sourceMessageId: null,
     });
+  const byId = (id: string) => [run, helper, original].find((row) => row.id === id) ?? null;
+  const outstanding = vi.fn(async () => null);
   const prisma = {
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     space: { findUnique: vi.fn(async () => null), findFirst: vi.fn(async () => null) },
@@ -110,8 +126,11 @@ async function teamChatRun(input: {
     spaceMember: { findUnique: vi.fn(async () => ({ id: "member-1" })) },
     user: { findUnique: vi.fn(async () => null) },
     run: {
-      findFirst: vi.fn(async () => original),
-      findUnique: vi.fn(async () => run),
+      findFirst: vi.fn(async ({ where }: { where: { id?: string; OR?: unknown[] } }) =>
+        where.OR ? outstanding() : where.id ? byId(where.id) : null,
+      ),
+      count: vi.fn(async () => 0),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => byId(where.id)),
       findUniqueOrThrow: vi.fn(async (args?: { select?: { prompt?: boolean } }) =>
         args?.select?.prompt
           ? {
@@ -414,6 +433,23 @@ async function teamChatRun(input: {
     }),
   );
   await executor.continueRun(run.id, "worker-1");
+  if (input.delegated === "helper_result") {
+    expect(prisma.run.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            expect.objectContaining({ id: original.id }),
+            expect.objectContaining({
+              delegatedFromRunId: original.id,
+              botOutcomeReturnedAt: null,
+              sourceMessage: { threadId: original.threadId },
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(outstanding).toHaveBeenCalledBefore(runtimeRun);
+  }
   if (!request) throw new Error("the run never reached the model");
   const tools = request.tools.map((tool) => tool.name);
   const context = [request.instructions, request.prompt].join("\n");

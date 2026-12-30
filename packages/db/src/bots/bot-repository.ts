@@ -219,7 +219,10 @@ export function createRepos(
     }));
   }
 
-  async function listSpaceBotsForSpaces(spaceIds: string[], userId: string): Promise<SpaceBot[]> {
+  async function listSpaceBotsForSpaces(
+    spaceIds: string[],
+    userId: string,
+  ): Promise<(SpaceBot & { threadId: string })[]> {
     if (spaceIds.length === 0) return [];
     const memberships =
       typeof prisma.spaceMember?.findMany === "function"
@@ -279,6 +282,7 @@ export function createRepos(
         id: bot.id,
         spaceId: bot.spaceId,
         name: bot.name,
+        threadId: bot.thread.id,
         title: "",
         isPrimary: bot.primaryForUserId === userId,
         color: bot.color,

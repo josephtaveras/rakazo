@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import type {
@@ -32,12 +33,13 @@ import {
   loginFieldLabelsArgument,
   oneTimeCodeArgument,
 } from "../../../secrets/bot-secrets.js";
+import { validHelperSelection } from "../../../tasks/helper-attachments.js";
 import { FIND_TOOL, USE_TOOL } from "../../../tools/builtin.tool-definition.js";
 import { findTools, partitionTools } from "../../../tools/builtin-tool-bridge.js";
 import { CATALOG_EXECUTE } from "../../../tools/lazy-tool-catalog.js";
 import { positiveIntegerArg } from "../../../tools/workspace-file-tools.js";
 import { VERBATIM_TOOL_RESULTS } from "../../context/replayed-tool-results.js";
-import { ToolResultRecovery } from "../../context/tool-result-recovery.js";
+import { supportsResultRecovery, ToolResultRecovery } from "../../context/tool-result-recovery.js";
 import {
   READ_TOOL_RESULT,
   readToolResult,
@@ -60,6 +62,8 @@ import {
 } from "./tool-call-budget.prompt.js";
 
 export interface ToolCallBudget {
+  newTokens?: number;
+  wrapping?: boolean;
   count: number;
   exceeded: boolean;
   limit: number;
@@ -85,26 +89,6 @@ export function maxToolCallsPerTurn(env: NodeJS.ProcessEnv = process.env): numbe
       `MAX_TOOL_CALLS_PER_TURN must be a whole number of 0 or more (0 or unset means unlimited), got "${raw}"`,
     );
   return Number(raw);
-}
-
-// Built-in tools with no way to read on from a shortened result. Running a paid one again costs more.
-const RECOVERABLE_BUILTINS: ReadonlySet<string> = new Set([
-  "collections",
-  "list_files",
-  "list_reminders",
-  "paid_request",
-  "read_mac_mail",
-  "read_mac_messages",
-  "read_note",
-  "read_phone_call",
-  "save_page",
-  "scratchpad_list",
-  "service_call",
-  "task_catalog",
-]);
-
-function supportsResultRecovery(tool: ConnectorTool) {
-  return !!tool.route || RECOVERABLE_BUILTINS.has(tool.name);
 }
 
 export function toAgentTools(toolDefs: readonly ConnectorTool[], host: ToolHost): AgentTool[] {
@@ -348,9 +332,19 @@ function toAgentTool(
         };
       }
       if (tool.name === "run_subagent") {
+        // Pi drops optional nulls and coerces scalars. Omission would share every attachment.
+        if (!validHelperSelection(raw.attachment_ids))
+          throw new Error("attachment_ids must be an array of nonempty strings");
         return {
           name: String(raw.name ?? "helper"),
           task: String(raw.task ?? ""),
+          ...(raw.role ? { role: String(raw.role) } : {}),
+          ...(raw.resume_from ? { resume_from: String(raw.resume_from) } : {}),
+          ...(typeof raw.wait_for_results === "boolean"
+            ? { wait_for_results: raw.wait_for_results }
+            : {}),
+          ...(raw.attachment_ids !== undefined ? { attachment_ids: raw.attachment_ids } : {}),
+          ...(raw.queue_if_busy === true ? { queue_if_busy: true } : {}),
           instructions: raw.instructions ? String(raw.instructions) : "",
           model_provider: String(raw.model_provider ?? ""),
           model_id: String(raw.model_id ?? ""),
@@ -415,7 +409,10 @@ function toAgentTool(
             return { content: [], details: { skipped: true }, terminate: true };
           // Checked right before the count goes up, so calls running together cannot all pass.
           const wrapUpAfter = host.request.wrapUpAfterToolCalls;
-          if (wrapUpAfter && host.toolCallBudget.count >= wrapUpAfter)
+          if (
+            host.toolCallBudget.wrapping ||
+            (wrapUpAfter && host.toolCallBudget.count >= wrapUpAfter)
+          )
             return {
               content: [{ type: "text", text: WRAP_UP_SKIPPED_TOOL_RESULT }],
               details: { skipped: true },
@@ -784,7 +781,7 @@ export interface ToolHost {
   steersBudgetWarning?: boolean;
 }
 
-export const WRAP_UP_STOPPED_NOTE = "I stopped here because this task used all its tool calls.";
+export const WRAP_UP_STOPPED_NOTE = "I stopped here because this task reached its work limit.";
 
 export function toolCallBudgetExceededMessage(limit: number) {
   return `I stopped after reaching the limit of ${limit} tool calls in this turn. Send another message to continue.`;
@@ -866,12 +863,13 @@ function pauseForResume(host: ToolHost) {
   host.toolCallBudget.count--;
 }
 
-export function toolCallBudgetFor(runId: string, savedCount = 0): ToolCallBudget {
+export function toolCallBudgetFor(runId: string, savedCount = 0, savedTokens = 0): ToolCallBudget {
   const existing = toolCallBudgetsByRun.get(runId);
   if (existing) {
     existing.inFlight = 0;
     existing.limit = maxToolCallsPerTurn();
     existing.count = Math.max(existing.count, savedCount);
+    existing.newTokens = Math.max(existing.newTokens ?? 0, savedTokens);
     // Response numbers restart with each run, so a resumed turn past its limit gets no new window.
     if (existing.limit > 0 && existing.count > existing.limit)
       existing.refused = TOOL_CALL_BUDGET_MAX_REFUSALS;
@@ -880,6 +878,7 @@ export function toolCallBudgetFor(runId: string, savedCount = 0): ToolCallBudget
   const limit = maxToolCallsPerTurn();
   const budget: ToolCallBudget = {
     count: savedCount,
+    newTokens: savedTokens,
     exceeded: false,
     limit,
     inFlight: 0,

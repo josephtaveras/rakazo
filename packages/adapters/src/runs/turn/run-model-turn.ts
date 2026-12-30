@@ -1,9 +1,11 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import { createHash } from "node:crypto";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { isModelImageBlock, modelRoleConnectionId } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   containsMeetingTranscript,
+  HELPER_RESULT_TRIGGER,
   isAppConnectionFollowUp,
   isOwnerStartedRun,
   redactSecrets,
@@ -24,9 +26,18 @@ import {
   isPersonalCheckIn,
   isStrategicInitiativeRun,
 } from "../../routines/strategic-initiative.js";
+import { estimateTextTokens } from "../../runtime/context/context-selection.js";
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { turnMediaLoader } from "../../storage/thread-artifacts.js";
-import { backgroundHelpersAllowed, HELPER_RUN_LIMITS } from "../../tasks/background-helpers.js";
+import {
+  backgroundHelpersAllowed,
+  helperRunLimits,
+  isRecoveryTurn,
+  isReviewTurn,
+  startBackgroundHelper,
+} from "../../tasks/background-helpers.js";
+import { RESEARCH_RECOVERY_TASK } from "../../tasks/background-helpers.prompt.js";
+import { delegatedTaskProgress } from "../../tasks/delegated-task.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { promptVersion } from "../assembly/prompt-version.js";
 import { snapshotReply } from "../assembly/reply-snapshot.js";
@@ -138,6 +149,29 @@ export async function runModelTurn(
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }))
       .finally(() => timing.mark("prompt_version_ready"));
+    // A structured request for another source earns at most one limited read-only
+    // pass. Admission rechecks the user turn under lock and deduplicates a replay.
+    if (
+      isRecoveryTurn(ctx.run) &&
+      (await delegatedTaskProgress(ctx)) !== "wrap" &&
+      ctx.tools.builtins.some((tool) => tool.name === "run_subagent") &&
+      !(await interruptedByShutdown())
+    ) {
+      const retry = await startBackgroundHelper(ctx, {
+        name: "Research follow-up",
+        role: "researcher",
+        task: RESEARCH_RECOVERY_TASK,
+        instructions: "",
+        executionId: runId,
+        effectKey: runId,
+        modelProvider: "",
+        modelId: "",
+      });
+      if ("ok" in retry) {
+        await finish();
+        return;
+      }
+    }
     const request = modelTurnRequest(services, hold, turn);
     request.routineScript = await prepareRoutineScript(ctx, request, turn.prompt.basePrompt);
     request.recordCodeMode = codeModeRecorder(deps.prisma, ctx.run, workerId, fence);
@@ -328,6 +362,9 @@ function modelTurnRequest(
         operationId: runId,
       });
     },
+    ...(turnData && redactedMemoryContext
+      ? { memoryPromptTokens: estimateTextTokens(JSON.stringify(redactedMemoryContext)) }
+      : {}),
     prompt: turnData ? `${prompt}\n\n${turnData}` : prompt,
     ...(speakers &&
     (run.trigger === "user" || (run.trigger === "follow_up" && sourceMessage?.role === "user"))
@@ -336,7 +373,14 @@ function modelTurnRequest(
     // Keep an explicit executor override, but let the runtime select
     // cache-aware context for connections declaring a cache window.
     contextStrategy: deps.contextStrategy,
-    ...(run.trigger === BACKGROUND_HELPER_TRIGGER ? HELPER_RUN_LIMITS : {}),
+    delegatedTaskProgress: async (lookupOnly) =>
+      ctx.delegated ||
+      run.trigger === BACKGROUND_HELPER_TRIGGER ||
+      run.trigger === HELPER_RESULT_TRIGGER ||
+      turnCheckpoint
+        ? delegatedTaskProgress(ctx, lookupOnly)
+        : undefined,
+    ...(run.trigger === BACKGROUND_HELPER_TRIGGER ? helperRunLimits(run.clientNonce) : {}),
     ...(personalCheck ? { contextBudgetTokens: 32000, wrapUpAfterToolCalls: 6 } : {}),
     recentRoutineHistory: turn.records.historyReach === "recent",
     ...(shouldUseLongRoutineCache(run.trigger, routineNextRunAt, hold.executionStartedAt)
@@ -403,9 +447,9 @@ function modelTurnRequest(
           turn.records.nonOwnerChatRun,
         ),
       ),
-      backgroundHelpersAllowed: backgroundHelpersAllowed({
-        trigger: run.trigger,
-      }),
+      backgroundHelpersAllowed: backgroundHelpersAllowed(run),
+      reviewOnly: isReviewTurn(run),
+      recoveryOnly: isRecoveryTurn(run),
       memoryRecallOffered: tools.some((tool) => tool.name === "recall_memory"),
       userComputer,
     }),
@@ -581,6 +625,7 @@ function modelTurnRequest(
         {
           messageId: currentTurnMessage?.id,
           hasImages: Boolean(currentTurnImages?.length),
+          canDelegate: tools.some((tool) => tool.name === "run_subagent"),
           computerAvailable: turn.computer.computerAvailable,
           resumeAnswerReplyContexts,
         },

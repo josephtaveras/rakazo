@@ -1,5 +1,6 @@
 import {
   ACTIVE_RUN_STATUSES,
+  answerableAskMessageIds,
   BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
   isDeliveryMessage,
@@ -9,6 +10,71 @@ import {
 import { businessVisibleWhere } from "../bots/business-chats.js";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
+
+import { storedMessageBlocks } from "./message-blocks.js";
+
+// Only pass threads from the viewer's roster. Helpers publish requests in their parent chat.
+export async function pendingRequestsByThread(
+  prisma: PrismaClient,
+  userId: string,
+  threadIds: string[],
+  now = Date.now(),
+) {
+  const requests = new Map<
+    string,
+    { pendingRequestCount: number; pendingRequestMessageId: string }
+  >();
+  if (!threadIds.length) return requests;
+  const runs = await prisma.run.findMany({
+    where: {
+      userId,
+      status: { in: ["running", "waiting_input"] },
+      OR: [
+        { trigger: BACKGROUND_HELPER_TRIGGER, sourceMessage: { threadId: { in: threadIds } } },
+        { trigger: { not: BACKGROUND_HELPER_TRIGGER }, threadId: { in: threadIds } },
+      ],
+    },
+    select: {
+      id: true,
+      status: true,
+      trigger: true,
+      threadId: true,
+      sourceMessage: { select: { threadId: true } },
+    },
+  });
+  if (!runs.length) return requests;
+  const messages = await prisma.message.findMany({
+    where: {
+      role: "bot",
+      OR: runs.map((run) => ({
+        runId: run.id,
+        blocks: { array_contains: [{ kind: run.status === "running" ? "tool_question" : "ask" }] },
+        threadId:
+          run.trigger === BACKGROUND_HELPER_TRIGGER ? run.sourceMessage!.threadId : run.threadId,
+      })),
+    },
+    orderBy: { seq: "asc" },
+    select: { id: true, runId: true, threadId: true, blocks: true },
+  });
+  const answerable = answerableAskMessageIds({
+    activeRuns: runs,
+    messages: messages.map((message) => ({
+      ...message,
+      blocks: storedMessageBlocks(message).filter(
+        (block) =>
+          (block.kind === "ask" && !block.expired && !block.dismissed) ||
+          (block.kind === "tool_question" && Date.parse(block.expiresAt) > now),
+      ),
+    })),
+  });
+  for (const { id, threadId } of messages)
+    if (answerable.has(id)) {
+      const request = requests.get(threadId);
+      if (request) request.pendingRequestCount++;
+      else requests.set(threadId, { pendingRequestCount: 1, pendingRequestMessageId: id });
+    }
+  return requests;
+}
 
 export const activeRunStatuses = [...ACTIVE_RUN_STATUSES];
 const userVisibleBotRunTriggers = ["bot_message", ...BACKGROUND_RUN_TRIGGERS];

@@ -1,3 +1,4 @@
+// Modified in this fork for agent delegation, reporting and memory guidance.
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import {
   ATTACHMENT_MAX_COUNT,
@@ -6,6 +7,7 @@ import {
   ComputerModeSchema,
   FEEDBACK_DESCRIPTION_MAX_LENGTH,
   FEEDBACK_KINDS,
+  HelperRole,
   MemoryScopeSchema,
   ReplyModeSchema,
   TEAM_CHAT_RULES_MAX_LENGTH,
@@ -106,19 +108,46 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "run_subagent",
-    description:
-      "Delegate a task to an independent subagent. Returns immediately; its result comes back later. You remain available to the user. Never call this because the user asked to create a bot — that is spawn_bot, and spawn_bot alone.",
+    description: "Delegate asynchronously. For a new bot use spawn_bot only.",
     inputSchema: {
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "Short label shown in the thread, e.g. scout or reviewer.",
+          description: "Short thread label.",
         },
-        task: { type: "string", description: "The work the helper should complete." },
+        task: {
+          type: "string",
+          description: "Goal, scope, owner, acceptance checks and evidence.",
+        },
+        role: {
+          type: "string",
+          enum: HelperRole.options,
+          description:
+            "Only verifier can audit and approve delivery. Save first, give path, checks and read_file instructions. Researcher and planner are also read-only. Implementer needs normal approvals.",
+        },
+        resume_from: {
+          type: "string",
+          description:
+            "Completed or failed helper card ID here. Resume its report in fresh context. Check effects before retry.",
+        },
+        wait_for_results: {
+          type: "boolean",
+          description:
+            "Batch calls. Parallel work, research, planning and audits wait by default. False only to dispatch more, true to await a single helper.",
+        },
+        attachment_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Copy only these turn attachments. Omit for all, [] for none.",
+        },
+        queue_if_busy: {
+          type: "boolean",
+          description: "Queue if full. Never resend accepted work.",
+        },
         instructions: {
           type: "string",
-          description: "Optional extra system instructions for the helper.",
+          description: "Extra helper system instructions.",
         },
         model_provider: {
           type: "string",
@@ -130,7 +159,7 @@ export const fleetTools: ConnectorTool[] = [
         },
         thinking_level: {
           type: "string",
-          description: "This subagent only; yours is unchanged.",
+          description: "Helper only.",
         },
       },
       required: ["name", "task"],

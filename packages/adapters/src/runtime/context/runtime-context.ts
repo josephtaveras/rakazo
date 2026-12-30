@@ -34,6 +34,8 @@ import {
   providerContextPrefix,
   selectContext,
 } from "./context-selection.js";
+import type { OriginalMetadata } from "./history-boundaries.js";
+import { historyAnchor, storedMessagesStart } from "./history-boundaries.js";
 import { CONVERSATION_START } from "./history-replay.prompt.js";
 import {
   UNSHORTENED_TOOL_RESULTS,
@@ -101,21 +103,9 @@ const messageHash = (message: Message) =>
   createHash("sha256")
     .update(JSON.stringify(providerContextPrefix("", [], [message])))
     .digest("hex");
-/**
- * Where kept history may start: about one stored person's message in four, picked by its id, so
- * every request picks the same ones and the start moves only every few exchanges.
- */
-function historyAnchor(message: ContextMessage): boolean {
-  const id = (message as ContextMessage & OriginalMetadata).rakazoMessageId;
-  return (
-    message.role === "user" &&
-    typeof id === "string" &&
-    createHash("sha256").update(id).digest()[0]! % 4 === 0
-  );
-}
-
 /** Short earlier history is kept whole, instead of snapshots, when it fits this many tokens. */
 const SHORT_HISTORY_MAX_TOKENS = 16_384;
+const CHAT_HISTORY_MAX_TOKENS = 8192;
 /** With snapshots, the latest messages are still replayed whole. */
 const SNAPSHOT_RECENT_MESSAGES = 8;
 const SNAPSHOT_CATALOG_MAX_ENTRIES = 64;
@@ -132,6 +122,7 @@ export const CONTEXT_POLICY_SETTINGS = {
   rebuildHeadroom: REBUILD_HEADROOM,
   uncachedRebuildMinSavedTokens: UNCACHED_REBUILD_MIN_SAVED_TOKENS,
   shortHistoryMaxTokens: SHORT_HISTORY_MAX_TOKENS,
+  chatHistoryMaxTokens: CHAT_HISTORY_MAX_TOKENS,
   snapshotRecentMessages: SNAPSHOT_RECENT_MESSAGES,
   snapshotCatalogMaxEntries: SNAPSHOT_CATALOG_MAX_ENTRIES,
   snapshotCatalogMaxBytes: SNAPSHOT_CATALOG_MAX_BYTES,
@@ -155,27 +146,6 @@ interface SentTranscript {
   /** Size of the transcript at the last rebuild, and calls appended to it since. */
   rebuiltTokens: number;
   appends: number;
-}
-interface OriginalMetadata {
-  rakazoHistory?: boolean;
-  rakazoMessageId?: string;
-  rakazoCreatedAt?: string;
-}
-/**
- * Where the last `count` stored messages start. A reply replayed with its tool calls is several
- * messages sharing one id, and a window that starts inside it would orphan a tool result.
- */
-function storedMessagesStart(messages: Message[], count: number): number {
-  const id = (message: Message | undefined) =>
-    (message as (Message & OriginalMetadata) | undefined)?.rakazoMessageId;
-  let seen = 0;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const current = id(messages[index]);
-    if (current && current === id(messages[index - 1])) continue;
-    seen += 1;
-    if (seen === count) return index;
-  }
-  return 0;
 }
 export interface RuntimeContextDecision {
   strategy: AgentRunRequest["contextStrategy"];
@@ -339,16 +309,19 @@ export function createRuntimeContextPolicy(
   ): Prepared {
     const pruned = pruneForRebuild(source.messages, request.model.maxImagesPerPrompt);
     const ctx = pruned === source.messages ? source : { ...source, messages: pruned };
-    const standaloneHistoryFallback =
+    const canRetrieveHistory =
+      request.executeTool &&
+      ["read_history", "search_history"].every((name) =>
+        request.tools.some((tool) => tool.name === name),
+      );
+    const standaloneHistoryFallback = request.contextStrategy === undefined && !canRetrieveHistory;
+    // Prefer a declared cache window. Otherwise index only chats that can recover originals.
+    const chatIndex =
+      request.userTriggered &&
+      canRetrieveHistory &&
+      !request.turnCheckpoint &&
       request.contextStrategy === undefined &&
-      (!request.executeTool ||
-        !["read_history", "search_history"].every((name) =>
-          request.tools.some((tool) => tool.name === name),
-        ));
-    // An explicitly declared cache window opts this connection into prefix reuse.
-    // Without history retrieval, preserve fitting originals instead of replacing
-    // them with cold snapshots the caller cannot follow back to the source.
-    // Unknown/disabled caches retain the default; explicit overrides still win.
+      request.history.every((entry) => entry.id);
     const retention = request.model.cacheCapabilities?.retentionMs;
     const strategy =
       // A restored turn must fit even when the unbounded diagnostic baseline was selected.
@@ -361,7 +334,9 @@ export function createRuntimeContextPolicy(
       Number.isFinite(retention) &&
       retention > 0
         ? "cache-aware"
-        : DEFAULT_CONTEXT_STRATEGY);
+        : chatIndex
+          ? "snapshots"
+          : DEFAULT_CONTEXT_STRATEGY);
     metadataPresent = ctx.messages.some((message) =>
       Boolean((message as Message & OriginalMetadata).rakazoHistory),
     );
@@ -483,7 +458,7 @@ export function createRuntimeContextPolicy(
     const historical = messages.slice(0, currentIndex);
     const historicalContent = historical.filter((message) => message.role !== "system");
     const shortHistoryAllowance = Math.min(
-      SHORT_HISTORY_MAX_TOKENS,
+      chatIndex && strategy === "snapshots" ? CHAT_HISTORY_MAX_TOKENS : SHORT_HISTORY_MAX_TOKENS,
       Math.max(0, Math.floor((contextWindow - reserve - fixed) / 4)),
     );
     // Short originals can cost less than another lookup. Retain them when their
@@ -860,6 +835,7 @@ export function createRuntimeContextPolicy(
               previous.rebuiltTokens,
               previous.appends,
               retention === 0 || expired,
+              available,
             );
       }
       if (previous && appended && append) {
