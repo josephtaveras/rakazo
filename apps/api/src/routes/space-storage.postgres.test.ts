@@ -90,7 +90,9 @@ it.skipIf(!enabled)(
           data: { role: "member" },
         });
         await expect(settings.storageTargets()).resolves.toBeNull();
-        await expect(settings.inspectStorage({ botId, mode: "inventory" })).rejects.toThrow();
+        await expect(settings.inspectStorage({ botId, mode: "inventory" })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
       } finally {
         await system.messagingIdentity.deleteMany({ where: { address } });
         await system.organization.deleteMany({ where: { id: organizationId } });

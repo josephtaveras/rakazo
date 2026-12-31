@@ -1003,6 +1003,8 @@ describeAuthorization("API authorization and resource isolation", () => {
       ["trustedLinkSites/remove"],
       ["autoReview/get"],
       ["autoReview/set"],
+      ["spaceSettings/storageTargets"],
+      ["spaceSettings/inspectStorage", { botId: "missing-bot", mode: "inventory" }],
       ["spaceSettings/browser"],
       ["spaceSettings/setBrowser"],
       ["spaceSettings/overrides"],
