@@ -14,6 +14,7 @@ import { SpaceBrowserSetting } from "./SpaceBrowserSetting";
 import { SpaceBrowserSyncSetting } from "./SpaceBrowserSyncSetting";
 import { SpacePolicySettings } from "./SpacePolicySettings";
 import { SpaceSettingOverrides } from "./SpaceSettingOverrides";
+import { SpaceStorageSettings } from "./SpaceStorageSettings";
 
 /**
  * One space's page: its name, its members, the account settings it customizes, and deletion for
@@ -118,6 +119,7 @@ export function SpaceSettingsPanel({
       <SpaceMembersSettings space={space} onLeft={onLeft} />
       {space.canRename ? <SpaceBrowserSetting /> : null}
       {space.canRename ? <SpaceBrowserSyncSetting /> : null}
+      {space.canRename ? <SpaceStorageSettings spaceId={space.id} /> : null}
       <SpacePolicySettings spaceId={space.id} />
       <SpaceSettingOverrides
         hideUntilCustomized={lone}

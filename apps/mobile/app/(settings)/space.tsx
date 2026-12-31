@@ -48,6 +48,8 @@ export default function SpaceSettings() {
   );
   const computerSize = computerSizeQuery.data;
   const browserRead = rpcQuery("spaceSettings/browser", undefined, space);
+  const storageRead = rpcQuery("spaceSettings/storageTargets", undefined, space);
+  const storage = useQuery({ ...storageRead, enabled: isSpace }, queryClient).data;
   const {
     data: browser,
     error: browserError,
@@ -185,6 +187,14 @@ export default function SpaceSettings() {
           />
         ) : null}
       </SettingsGroup>
+      {storage?.bots.length ? (
+        <SettingsGroup>
+          <SettingsRow
+            title={t`Browser cache review`}
+            detail={t`Review saved browser caches in Space Settings on web or desktop.`}
+          />
+        </SettingsGroup>
+      ) : null}
       {picker ? (
         <SettingsGroup footer={picker.detail}>
           <MenuPicker

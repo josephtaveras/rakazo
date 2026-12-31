@@ -1,11 +1,13 @@
 // @vitest-environment ctrl-dom
 
 import { i18n } from "@lingui/core";
+import type { SpaceStorageInspect, SpaceStorageReport } from "@rakazo/contracts";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred, flush } from "@rakazo/core/test-async";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spaceQueries } from "../../lib/query/query";
 import { createQueryRoot as createRoot } from "../../lib/query/query-root.test-support";
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -35,6 +37,10 @@ vi.mock("@rakazo/ui-web", () => {
     AlertDialogFooter: Box,
     AlertDialogHeader: Box,
     AlertDialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+    SectionHeading: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+    OptionSelect: ({ options }: { options: Array<{ label: string }> }) => (
+      <span>{options.map(({ label }) => label).join(", ")}</span>
+    ),
     RadioGroup: Box,
     RadioGroupItem: Box,
   };
@@ -49,7 +55,15 @@ vi.mock("../../components/spaces/SpaceMembersSettings", () => ({
 vi.mock("./SpacePolicySettings", () => ({ SpacePolicySettings: () => null }));
 
 const client = vi.hoisted(() => ({
-  spaceSettings: { browser: vi.fn(async () => null) },
+  spaceSettings: {
+    browser: vi.fn(async () => null),
+    storageTargets: vi.fn(
+      async (): Promise<{ bots: { id: string; name: string }[] } | null> => null,
+    ),
+    inspectStorage: vi.fn(
+      async (_input: SpaceStorageInspect): Promise<SpaceStorageReport | null> => null,
+    ),
+  },
   browserSync: {
     status: vi.fn(async () => ({ enabled: false, connection: null, sites: [] })),
   },
@@ -102,8 +116,8 @@ async function click(label: string) {
   });
 }
 
-async function type(value: string) {
-  const input = container.querySelector("input");
+async function type(value: string, selector = "input") {
+  const input = container.querySelector<HTMLInputElement>(selector);
   if (!input) throw new Error("Missing name field");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
@@ -129,6 +143,7 @@ async function commit(key?: string) {
 beforeEach(() => {
   i18n.loadAndActivate({ locale: "en", messages: {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  client.spaceSettings.inspectStorage.mockClear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -141,6 +156,142 @@ afterEach(async () => {
 });
 
 describe("SpaceSettingsPanel", () => {
+  it("measures storage only on request and shows warnings separately from the retention preview", async () => {
+    client.spaceSettings.storageTargets.mockResolvedValueOnce({
+      bots: [{ id: "bot-a", name: "Scout" }],
+    });
+    const entry = {
+      relativePath: "Default/Cache" as const,
+      logicalBytes: "1024",
+      allocatedBytes: "4096",
+    };
+    client.spaceSettings.inspectStorage
+      .mockResolvedValueOnce({
+        entries: [{ ...entry, status: "measured" }],
+        logicalBytes: "1024",
+        allocatedBytes: "4096",
+        warningReached: true,
+      })
+      .mockResolvedValueOnce({
+        entries: [{ ...entry, status: "candidate" }],
+        logicalBytes: "1024",
+        allocatedBytes: "4096",
+        warningReached: false,
+      });
+    await render({});
+    await click("Review browser caches");
+    await act(flush);
+    expect(container.textContent).toContain("Scout");
+    expect(client.spaceSettings.inspectStorage).not.toHaveBeenCalled();
+    await type("64", '[id$="-threshold"]');
+    await click("Measure saved caches");
+    await act(flush);
+    expect(client.spaceSettings.inspectStorage).toHaveBeenLastCalledWith({
+      botId: "bot-a",
+      mode: "inventory",
+      retentionDays: 14,
+      warningMiB: 64,
+    });
+    expect(container.textContent).toContain("Saved cache usage reached your warning threshold.");
+    await type("30", '[id$="-retention"]');
+    await click("Preview retention");
+    await act(flush);
+    expect(client.spaceSettings.inspectStorage).toHaveBeenLastCalledWith({
+      botId: "bot-a",
+      mode: "preview",
+      retentionDays: 30,
+    });
+    expect(container.textContent).toContain("Eligible under this retention period");
+    expect(container.textContent).not.toContain("reached your warning threshold");
+  });
+
+  it("keeps storage review out of Settings for a non-owner", async () => {
+    await render({ space: { id: "space-a", name: "Support", canRename: false, canDelete: false } });
+    expect(button("Review browser caches")).toBeUndefined();
+  });
+
+  it.each([
+    ["missing", "Checkpoints can omit browser caches.", false],
+    ["empty", "Saved cache folder has no files", true],
+    ["activity_unconfirmed", "Review requires an idle computer with no provider attached.", false],
+  ] as const)(
+    "explains a %s saved cache report without implying live usage",
+    async (reason, message, zero) => {
+      client.spaceSettings.storageTargets.mockResolvedValueOnce({
+        bots: [{ id: "bot-a", name: "Scout" }],
+      });
+      client.spaceSettings.inspectStorage.mockResolvedValueOnce({
+        entries: (["Default/Cache", "Default/Code Cache", "Default/GPUCache"] as const).map(
+          (relativePath) => ({ relativePath, status: "protected", reason }),
+        ),
+        logicalBytes: "0",
+        allocatedBytes: "0",
+        warningReached: false,
+      });
+      await render({});
+      await click("Review browser caches");
+      await act(flush);
+      expect(container.textContent).toContain(
+        "Measures only browser caches in this bot’s saved local copy.",
+      );
+      await click("Measure saved caches");
+      await act(flush);
+      expect(container.textContent).toContain(message);
+      expect(container.textContent?.includes("0 B")).toBe(zero);
+    },
+  );
+
+  it.each(["reordered", "removed", "failed"] as const)(
+    "hides the previous bot’s report when storage targets are %s",
+    async (change) => {
+      const first = { id: "bot-a", name: "Scout" };
+      const second = { id: "bot-b", name: "Pilot" };
+      client.spaceSettings.storageTargets.mockResolvedValueOnce({ bots: [first, second] });
+      client.spaceSettings.inspectStorage.mockResolvedValueOnce({
+        entries: [
+          {
+            relativePath: "Default/Cache",
+            status: "measured",
+            logicalBytes: "1024",
+            allocatedBytes: "4096",
+          },
+        ],
+        logicalBytes: "1024",
+        allocatedBytes: "4096",
+        warningReached: false,
+      });
+      root.queryClient.setDefaultOptions({ queries: { retry: false } });
+      const { queryKey } = spaceQueries(
+        null,
+        "space-a",
+      ).spaceSettings.storageTargets.queryOptions();
+      async function refreshTargets() {
+        await act(() => root.queryClient.refetchQueries({ queryKey }));
+        await act(flush);
+      }
+      await render({});
+      await click("Review browser caches");
+      await act(flush);
+      await click("Measure saved caches");
+      await act(flush);
+      expect(container.textContent).toContain("4 KB");
+
+      if (change === "failed")
+        client.spaceSettings.storageTargets.mockRejectedValueOnce(new Error("offline"));
+      else
+        client.spaceSettings.storageTargets.mockResolvedValueOnce({
+          bots: change === "removed" ? [second] : [second, first],
+        });
+      await refreshTargets();
+
+      expect(container.textContent).not.toContain("4 KB");
+      if (change === "failed") expect(button("Measure saved caches")).toBeUndefined();
+      client.spaceSettings.storageTargets.mockResolvedValueOnce({ bots: [first, second] });
+      await refreshTargets();
+      expect(container.textContent).not.toContain("4 KB");
+    },
+  );
+
   it("offers a retry when the browser setting cannot be read and hides it after an unsupported response", async () => {
     root.queryClient.setDefaultOptions({ queries: { retry: false } });
     client.spaceSettings.browser.mockRejectedValueOnce(new Error("offline"));

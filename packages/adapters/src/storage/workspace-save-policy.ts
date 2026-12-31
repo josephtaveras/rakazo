@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import type { WorkspaceExportLimits } from "@rakazo/adapter-kit";
+import { StorageCacheDirectorySchema } from "@rakazo/contracts";
 import { shellQuote } from "@rakazo/core/node/desktop-runtime";
 import { bestEffort } from "@rakazo/logging";
 
@@ -42,10 +43,8 @@ export function workspaceSaveTimeoutMs(bytes = 0) {
 }
 
 const browserDirectories = [
-  "Cache",
-  "Code Cache",
+  ...StorageCacheDirectorySchema.options,
   "CacheStorage",
-  "GPUCache",
   "GrShaderCache",
   "ShaderCache",
   "DawnGraphiteCache",

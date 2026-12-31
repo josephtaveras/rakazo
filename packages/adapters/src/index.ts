@@ -428,6 +428,10 @@ export { backupKeys, backupObjects, restoreObjects } from "./storage/backup-obje
 export * from "./storage/create-home-store.js";
 export { createObjectStorage } from "./storage/create-object-storage.js";
 export * from "./storage/home.js";
+export {
+  inspectOwnedBrowserStorage,
+  listOwnedBrowserStorageTargets,
+} from "./storage/home-browser-cache.js";
 export type { HomeCacheOptions } from "./storage/home-cache-lock.js";
 export { exportLocalHome } from "./storage/home-object.js";
 export * from "./storage/home-object-store.js";

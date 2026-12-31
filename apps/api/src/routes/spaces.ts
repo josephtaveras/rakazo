@@ -1,9 +1,14 @@
 import { ORPCError } from "@orpc/server";
-import { sandboxKindCapabilities } from "@rakazo/adapters";
+import {
+  inspectOwnedBrowserStorage,
+  LocalAgentHomeStore,
+  listOwnedBrowserStorageTargets,
+  sandboxKindCapabilities,
+} from "@rakazo/adapters";
 import { spaceInvitationEmail } from "@rakazo/auth";
 import type { Actor, SpaceNavigation } from "@rakazo/contracts";
 
-import { ClientError, linuxComputerBrowsers } from "@rakazo/core";
+import { ClientError, deadlineSignal, linuxComputerBrowsers } from "@rakazo/core";
 import type { createGroupRepos, createRepos, PrismaClient } from "@rakazo/db";
 import {
   acceptSpaceInvite,
@@ -90,6 +95,9 @@ class ComputerBrowserUnavailableError extends ClientError {
 
 export function spacesRoutes(ctx: RouterContext) {
   const { deps, repos, groupRepos, authed } = ctx;
+  const home = deps.home;
+  const localStorage =
+    home instanceof LocalAgentHomeStore && home.describe().id === "local-fs" ? home : undefined;
   async function browserChoices(actor: Actor) {
     // Private computers always use the deployment provider. Only the Team Computer can override it.
     const choicesFor = async (homeKey?: string) => {
@@ -109,6 +117,21 @@ export function spacesRoutes(ctx: RouterContext) {
   }
   return {
     spaceSettings: {
+      storageTargets: authed.spaceSettings.storageTargets.handler(({ context: { actor } }) =>
+        localStorage ? listOwnedBrowserStorageTargets(deps.prisma, actor) : null,
+      ),
+      inspectStorage: authed.spaceSettings.inspectStorage.handler(
+        async ({ context: { actor, signal }, input }) => {
+          await requireSpaceOwner(deps.prisma, actor);
+          if (!localStorage) return null;
+          return inspectOwnedBrowserStorage(
+            localStorage,
+            deps.prisma,
+            { ...actor, signal: deadlineSignal(15_000, signal) },
+            input,
+          );
+        },
+      ),
       browser: authed.spaceSettings.browser.handler(async ({ context: { actor } }) => {
         if (!(await isSpaceOwner(deps.prisma, actor))) return null;
         const choices = await browserChoices(actor);

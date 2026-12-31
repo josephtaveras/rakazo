@@ -8,7 +8,7 @@ import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SpaceSettings from "../../app/(settings)/space";
-import { queryClient } from "../query/query";
+import { queryClient, rpcQuery } from "../query/query";
 
 const state = vi.hoisted(() => ({
   push: vi.fn(),
@@ -177,6 +177,7 @@ beforeEach(async () => {
   state.rpc
     .mockReset()
     .mockImplementation(async (proc: string, input?: Record<string, unknown>) => {
+      if (proc === "spaceSettings/storageTargets") return null;
       if (proc === "spaceSettings/browser")
         return state.browser === undefined
           ? null
@@ -265,6 +266,25 @@ it("follows the account until a setting is customized, then opens the same scree
     spaceContext,
   );
   expect(control("Customize Models")?.checked).toBe(false);
+});
+
+it("shows the local storage fallback without measuring anything on mobile", async () => {
+  const base = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation(async (proc: string, input?: Record<string, unknown>) => {
+    if (proc === "spaceSettings/storageTargets") return { bots: [{ id: "bot", name: "Scout" }] };
+    return base(proc, input);
+  });
+  await act(() =>
+    queryClient.refetchQueries({
+      queryKey: rpcQuery("spaceSettings/storageTargets", undefined, "space-other").queryKey,
+    }),
+  );
+  await act(flush);
+  expect(detail("Browser cache review")).toContain("saved browser caches");
+  expect(detail("Browser cache review")).toContain("web or desktop");
+  expect(state.rpc.mock.calls.some(([proc]) => proc === "spaceSettings/inspectStorage")).toBe(
+    false,
+  );
 });
 
 it("recovers the browser picker after a failed initial read", async () => {

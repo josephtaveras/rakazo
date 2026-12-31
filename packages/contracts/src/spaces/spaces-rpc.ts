@@ -22,6 +22,11 @@ import {
   SpaceSchema,
 } from "./space.js";
 import { SpacePolicySchema, SpacePolicyViewSchema } from "./space-policy.js";
+import {
+  SpaceStorageInspectSchema,
+  SpaceStorageReportSchema,
+  SpaceStorageTargetsSchema,
+} from "./storage.js";
 
 const spaceName = z.string().trim().min(1).max(60);
 const organizationName = spaceName;
@@ -166,6 +171,8 @@ export const spacesRpc = {
   },
   /** Which account settings the bound Space overrides for the member. */
   spaceSettings: {
+    storageTargets: oc.output(SpaceStorageTargetsSchema.nullable()),
+    inspectStorage: oc.input(SpaceStorageInspectSchema).output(SpaceStorageReportSchema.nullable()),
     browser: oc.output(
       z
         .object({
