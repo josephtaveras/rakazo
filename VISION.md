@@ -64,7 +64,7 @@ A change should be resisted when it creates mandatory lock-in, fragments the pro
 People upgrading to Enhanced should be able to reopen the same agents, continue their conversations, and resume work without rebuilding their setup.
 Use the current upstream desktop release as the foundation, retain the Enhanced improvements to agent execution, and adopt selected fleet management ideas from [RockHyraxo](https://github.com/chrisjunlee/rockhyraxo).
 This file defines completion for Rakazo Enhanced.
-The roadmap sets the order of work and the ten categories below specify the evidence required for release.
+The roadmap sets the order of work and the eleven categories below specify the evidence required for release.
 A feature already present upstream can satisfy a requirement when it passes the same checks.
 
 ### Order of work
@@ -76,19 +76,19 @@ A feature already present upstream can satisfy a requirement when it passes the 
    Preserve scoped delegation, independent verification, recovery of incomplete results, selective attachment access, context budgeting, and memory retrieval.
 3. **Compare overlapping features.** Check each proposed change against upstream and both forks.
    Reuse existing behavior where it meets the requirement and record remaining gaps and regression tests.
-4. **Implement the required features in categories 1–8.** Deliver independently testable changes with shared contracts, server-side authorization, and consistent behavior across clients.
+4. **Implement the required features in categories 1–8 and 11.** Deliver independently testable changes with shared contracts, server-side authorization, and consistent behavior across clients.
 5. **Measure the result.** Run matched reliability, quality, latency, token, and cost comparisons under a verified spending limit.
    Report workflow and evaluation costs separately, including calibration exactly once.
 6. **Build the native desktop candidate.** Pin the client and bundled backend to the tested revision and reject mismatches or silent fallback to another installation.
 7. **Rehearse the upgrade on a restored copy.** Isolate services, storage, and credentials, and suppress scheduled work and outbound effects.
    Compare agent identities, instructions, chat history, memories, routines, files, computer state, and integration permissions before and after restart.
    Identify any required reauthorization and prove rollback.
-8. **Switch only after verification.** Require all ten categories to pass and an explicit decision to switch.
+8. **Switch only after verification.** Require all eleven categories to pass and an explicit decision to switch.
    Capture changes since the rehearsal, keep a recoverable pre-upgrade copy, and prevent both installations from executing the same work.
 
 ## SSS-tier completion criteria for this fork
 
-One candidate must pass all ten categories.
+One candidate must pass all eleven categories.
 The original Rakazo capabilities in the product vision above remain required.
 The Enhanced execution improvements and the selected RockHyraxo features below must work together in that same build.
 
@@ -180,6 +180,24 @@ Missing evidence, a failed check or an unresolved evaluation decision keeps the 
 - Verify launch, a complete task, restart and rollback while suppressing unintended routines and outbound effects.
   Confirm the original installation still works independently and prevent duplicate execution during the switch.
 
+### 11. Storage management and maintenance
+
+- Show storage by workspace and agent for databases, browser profiles, artifacts, caches, logs and backups.
+  Distinguish logical size from allocated space, count shared data once and warn when usage crosses a configured limit.
+- Default to a read-only preview that lists exact candidates, reasons, risks, protected items and estimated savings.
+  Flag abandoned sessions, orphaned artifacts and duplicate documents for review only.
+  Never automatically remove user files, chats, instructions, memories, credentials, browser sessions or unknown data.
+- Let the owner opt in by category and adjust retention.
+  Suggest 30 days for logs, 7 days for temporary output from completed runs and tests, and 14 days for regenerable caches in idle browser profiles.
+  Limit dependency and Docker cleanup to explicitly selected project resources.
+- Suggest keeping 7 daily, 4 weekly and 3 monthly backups.
+  Protect the only copy, pinned recovery points and the last verified restore until a replacement passes an isolated restore test.
+  Exclude regenerable data from backups only after proving recovery works without it.
+- Recheck authorization, ownership, age and activity immediately before removal.
+  Skip busy, linked, changed or uncertain paths and fail closed on inspection errors.
+  Record redacted outcomes and measured savings, including partial failures.
+  Test retention boundaries, concurrent writes, interrupted cleanup, repeat runs and restoration with disposable fixtures.
+
 ## Optional feature decisions
 
 After the required product work, record a separate **adopt** or **defer** decision for each item below.
@@ -203,6 +221,6 @@ Review individual schema changes and preserve upstream upgrade compatibility.
 
 ## Release decision
 
-Record the decision against the exact build with all ten results, optional decisions, CI results, independent review, benchmark evidence, known limitations and rollback instructions.
+Record the decision against the exact build with all eleven results, optional decisions, CI results, independent review, benchmark evidence, known limitations and rollback instructions.
 When the candidate changes, invalidate affected results, rerun the checks and document why any remaining evidence still applies.
 Switch installations only after an explicit decision to do so.
