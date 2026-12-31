@@ -27,6 +27,54 @@ API and worker that start them need that directory on the same host. Remote comp
 including Kubernetes with `OBJECT_STORAGE_BUCKET` set, copy the workspace through the server and
 need no shared directory.
 
+## Local operator inventory
+
+From a source checkout, select the directories you intend to measure.
+Use the host-side path for a runtime data mount, managed database volume, development checkout or backup destination.
+Run this from an operator terminal with permission to read the selected directories.
+
+```sh
+node scripts/storage-inventory.mjs --runtime /srv/example/runtime-data \
+  --development /srv/example/dev-checkout \
+  --backup /srv/example/backups \
+  --shared /srv/example/shared-cache
+```
+
+Repeat a flag to select more directories.
+The report numbers roots in selection order and measures a separately selected subtree under its own root.
+Repeated identical selections are measured once, and conflicting categories go to shared usage.
+Logical bytes are regular file lengths, and allocated bytes are the filesystem's reported blocks.
+Observed hard-linked files count once, and files with links outside their one selected root appear under shared or unattributed usage.
+Symlinks, special entries and other-device subtrees are skipped and counted as omissions.
+Select a canonical directory path beneath any symlinked parent, such as `/private/tmp` on macOS.
+
+The report contains byte observations, redacted counts and statuses.
+The walk samples metadata over time, so concurrent writes can affect the observations.
+Its totals exclude directory overhead and do not estimate shared extents, filesystem snapshots, or space that deletion would free.
+A busy or inaccessible tree can produce a partial report, and unavailable measurements are `null`.
+Singly linked files contribute to the running byte counts without being stored in the index.
+The command caps the directory and hard-link index at 250,000 entries and reports omissions as `unindexedEntries`.
+Repeated directory identities are reported as aliases, and same-device file bind mounts can still obscure attribution.
+An earlier root's observations move to shared usage if another selected tree aliases one of its directories.
+The exit code is 0 for a completed report, 1 for invalid options and 2 for incomplete or unavailable measurements.
+Root paths and filenames are absent from JSON, so keep the numbered selections separately.
+
+Docker is optional and requires an explicit local Unix socket and exact Compose project labels.
+Use a socket that is already available to the operator.
+
+```sh
+node scripts/storage-inventory.mjs --docker-socket /run/docker.sock --docker-project rakazo
+```
+
+The Docker section reports project container counts, their engine-reported writable-layer bytes, and images and volumes referenced by those containers.
+Project-labelled images and volumes are counted separately, including ones without a container.
+The labelled and referenced counts can overlap.
+Volume bytes are unknown because this command uses project-filtered metadata and does not request a daemon-wide disk-usage scan.
+Image layers, build cache and resources without project attribution also remain unmeasured.
+Docker numbers are separate from filesystem observations, which may include the backing storage for the same resources.
+The command runs fixed read-only Docker queries over the selected local socket.
+It is a checkout script with no web or agent entry point.
+
 ## Content encryption
 
 Rakazo encrypts chat messages, thread events, compacted history summaries, memory documents and
