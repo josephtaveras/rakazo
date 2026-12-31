@@ -2,6 +2,13 @@
 
 Rules a check cannot hold. `pnpm checks`, `pnpm lint`, typecheck and the PR metadata job enforce the rest, and each failure names its fix: run them before pushing and follow what they say.
 
+## Codex sessions
+
+- Group independent reads and checks. Filter long logs and tracker output to the fields needed for the decision.
+- Wait for commands to finish instead of polling. Reuse recent results unless the state may have changed or context was lost.
+- When using an issue tracker, keep ownership checks and record evidence. Avoid fetching the full issue again when only its status or assignee matters.
+- Finish and verify active work. At a task boundary in a long session, suggest a fresh thread with a short handoff covering changes, checks, and the next step.
+
 ## Product
 
 - Public repository: never commit secrets, `.env` files, private URLs, personal or customer data, or real production data; use fake placeholders. If private data appears, stop and alert the maintainer.
