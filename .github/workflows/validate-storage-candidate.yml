@@ -1,0 +1,54 @@
+name: Validate storage candidate
+on:
+  push:
+    branches: [rakazo/validate-enhanced-049-storage-candidate]
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'josephtaveras/rakazo' && github.ref == 'refs/heads/rakazo/validate-enhanced-049-storage-candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CANDIDATE_SHA: ceb9625ffb4dc8cdc3afc83ec371a97e52631505
+    steps:
+      - name: Require a full candidate SHA
+        shell: bash
+        run: '[[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the candidate revision
+        shell: bash
+        run: test "$(git rev-parse --verify HEAD)" = "$CANDIDATE_SHA"
+      - uses: ./.github/actions/setup-workspace
+        with:
+          prisma: 'true'
+      - name: Run offline checks and suites
+        shell: bash
+        env:
+          NODE_ENV: test
+          RAKAZO_ENV_FILE: none
+          VERIFY_DATABASE: '0'
+          EXPO_OFFLINE: '1'
+          npm_config_offline: 'true'
+          TURBO_TELEMETRY_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          pnpm checks
+          pnpm check --force
+          pnpm lint --compare-base
+          node --test scripts/storage-inventory.test.mjs
+          pnpm exec vitest run \
+            packages/core/src/node/browser-cache.test.ts \
+            packages/adapters/src/storage \
+            packages/adapters/src/computers/computer-lifecycle.test.ts \
+            packages/adapters/src/providers/computer/docker/docker-sandbox.test.ts \
+            apps/api/src/cli/browser-cache-preflight-result.test.ts \
+            apps/api/src/cli/docker-home-attachments.test.ts \
+            infra/sandboxes/supervisor/src \
+            apps/web/src/pages/settings \
+            apps/mobile/lib/spaces/space-settings.test.tsx
+          pnpm --filter @rakazo/desktop test
