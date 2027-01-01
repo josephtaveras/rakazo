@@ -24,6 +24,7 @@
     "@orpc/contract": "1.17.4",
     "@orpc/tanstack-query": "1.17.4",
     "@rakazo/adapters": "workspace:*",
+    "@rakazo/api": "workspace:*",
     "@rakazo/chat-ui": "workspace:*",
     "@rakazo/contracts": "workspace:*",
     "@rakazo/core": "workspace:*",
@@ -55,7 +56,6 @@
   "devDependencies": {
     "@lingui/cli": "6.13.0",
     "@playwright/test": "1.66.0",
-    "@rakazo/api": "workspace:*",
     "@types/babel__core": "7.20.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

@@ -53,7 +53,7 @@ if (enhanced) {
 
 const ENTRYPOINTS = enhanced
   ? {
-      enhanced: ["scripts/enhanced-backend.mjs", "apps/api/dist/enhanced.js"],
+      enhanced: ["apps/web/server/enhanced-backend.ts", "apps/api/dist/enhanced.js"],
     }
   : {
       api: ["apps/api/src/index.ts", "apps/api/dist/index.js"],

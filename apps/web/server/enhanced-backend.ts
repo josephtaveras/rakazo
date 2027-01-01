@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { createServer } from "node:https";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { enhancedApiConfig, openEnhancedApi } from "../apps/api/src/enhanced-api.ts";
-import { requireEnhancedClient } from "../apps/api/src/enhanced-request.ts";
-import { createWebServer } from "../apps/web/server/web-server.ts";
+import { enhancedApiConfig, openEnhancedApi } from "@rakazo/api/enhanced-api";
+import { requireEnhancedClient } from "@rakazo/api/enhanced-request";
 import {
   enhancedRoot,
   readEnhancedEndpoint,
   readEnhancedFile,
-} from "../packages/core/src/node/enhanced-local.ts";
+} from "@rakazo/core/node/enhanced-local";
+import { createWebServer } from "./web-server.js";
+
+declare const ENHANCED_SERVER_REVISION: string;
 
 if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   try {

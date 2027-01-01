@@ -1,7 +1,9 @@
-import { mkdtempDisposable, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtempDisposable, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
+import { enhancedBackendPolicy } from "../../../scripts/enhanced-backend-launch.js";
 import {
   assertEnhancedManifest,
   buildEnhancedEntries,
@@ -57,3 +59,49 @@ test("Enhanced builds an independent entry without stock startup, protocols or u
     entry.indexOf("await app.whenReady()"),
   );
 });
+
+test.skipIf(process.platform !== "darwin")(
+  "Enhanced Seatbelt resolves the entrypoint without exposing ancestor contents or sibling paths",
+  async () => {
+    await using dir = await mkdtempDisposable(path.join(tmpdir(), "rakazo-enhanced-seatbelt-"));
+    const home = await realpath(dir.path);
+    const library = path.join(home, "Library");
+    const applicationSupport = path.join(library, "Application Support");
+    const root = path.join(applicationSupport, "Rakazo Enhanced");
+    const sibling = path.join(applicationSupport, "unrelated");
+    await mkdir(root, { recursive: true });
+    await writeFile(sibling, "synthetic unrelated contents");
+    const entry = path.join(root, "backend.mjs");
+    await writeFile(
+      entry,
+      `
+        import assert from "node:assert/strict";
+        import { lstatSync, readFileSync, readdirSync } from "node:fs";
+        const [, , sibling, ...ancestors] = process.argv;
+        for (const ancestor of ancestors) {
+          assert(lstatSync(ancestor).isDirectory());
+          assert.throws(() => readdirSync(ancestor), { code: "EPERM" });
+        }
+        assert.throws(() => lstatSync(sibling), { code: "EPERM" });
+        assert.throws(() => readFileSync(sibling), { code: "EPERM" });
+        console.log("backend entrypoint reached");
+      `,
+    );
+
+    const output = execFileSync(
+      "/usr/bin/sandbox-exec",
+      [
+        "-p",
+        enhancedBackendPolicy(root, home, 49167),
+        await realpath(process.execPath),
+        entry,
+        sibling,
+        home,
+        library,
+        applicationSupport,
+      ],
+      { encoding: "utf8", env: { HOME: root, PATH: "/usr/bin:/bin" }, timeout: 10_000 },
+    );
+    expect(output.trim()).toBe("backend entrypoint reached");
+  },
+);
