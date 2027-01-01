@@ -74,6 +74,7 @@ describe("provider-neutral computer workspace", () => {
       "Default/Login Data",
       "Default/Extensions/abc/1.0/manifest.json",
       "Default/Service Worker/Database/CURRENT",
+      "Default/Service Worker/CacheStorage/abc/index",
       "Default/Service Worker/ScriptCache/index",
       "HistorySearch/embeddings.db",
     ]) {
@@ -86,7 +87,6 @@ describe("provider-neutral computer workspace", () => {
       "WidevineCdm/4.10/manifest.json",
       "Safe Browsing/UrlMalware.store",
       "BrowserMetrics-spare.pma",
-      "Default/Service Worker/CacheStorage/abc/index",
     ]) {
       expect(shouldSkipPortableWorkspaceFile(`${profile}/${skipped}`)).toBe(true);
     }

@@ -29,6 +29,7 @@
   "packages/adapters/src/runtime/acp/acp-runtime.test.ts",
   "packages/adapters/src/runtime/pi/tools/code-mode/code-mode.test.ts",
   "packages/adapters/src/storage/workspace-save-policy.test.ts",
+  "packages/core/src/node/browser-cache.test.ts",
   "packages/core/src/node/desktop-runtime.test.ts",
   "packages/core/src/node/shutdown-signals.test.ts",
   "packages/core/src/node/terminal-server.test.ts",

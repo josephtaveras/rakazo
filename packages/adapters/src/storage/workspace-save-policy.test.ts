@@ -81,7 +81,7 @@ describe("home save exclusions", () => {
     ["Default/Local Storage/leveldb/000003.log", false],
     ["Default/IndexedDB/https_example.com_0.indexeddb.leveldb/000012.log", false],
     ["Default/Service Worker/Database/000003.log", false],
-    ["Default/Service Worker/CacheStorage/index/000003.log", true],
+    ["Default/Service Worker/CacheStorage/index/000003.log", false],
     ["chrome_debug.log", true],
   ])("treats a browser's %s as a skipped log: %s", (name, skipped) => {
     expect(shouldSkipPortableWorkspaceFile(`.browser-profiles/chromium/${name}`)).toBe(skipped);
@@ -89,6 +89,20 @@ describe("home save exclusions", () => {
 
   it("still excludes numbered logs outside browser profiles", () => {
     expect(shouldSkipPortableWorkspaceFile("project/000003.log")).toBe(true);
+  });
+
+  it("keeps nested persistent state even when its paths use cache or lock names", () => {
+    const root = ".browser-profiles/chromium/Default";
+    for (const file of [
+      "IndexedDB/site/Cache/entry",
+      "Service Worker/CacheStorage/entry",
+      "Local Storage/site/lock",
+    ]) {
+      expect(shouldSkipPortableWorkspaceFile(`${root}/${file}`)).toBe(false);
+    }
+    expect(
+      shouldSkipPortableWorkspaceFile(".browser-profiles/chromium/Profile 2/Cache/entry"),
+    ).toBe(true);
   });
 });
 
@@ -117,6 +131,8 @@ describe.skipIf(findVersion.status !== 0 || !findVersion.stdout.includes("GNU"))
           ".yarn/patches/fix.patch",
           ".browser-profiles/chromium/Default/Cookies",
           ".browser-profiles/chromium/Default/Local Storage/leveldb/000003.log",
+          ".browser-profiles/chromium/Default/IndexedDB/site/Cache/entry",
+          ".browser-profiles/chromium/Default/Service Worker/CacheStorage/site/entry",
           "project/Cache/data",
           "untagged/CACHEDIR.TAG",
           "untagged/data",

@@ -37,6 +37,44 @@ describe("Docker sandbox", () => {
     vi.unstubAllGlobals();
   });
 
+  it("skips flat browser metrics files while transferring nested application state", async () => {
+    const write = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", write);
+    const provider = new DockerSandboxProvider("http://supervisor.test", "test-token");
+    const profile = ".browser-profiles/chromium-bot-fixture";
+    const kept = [
+      `${profile}/Default/IndexedDB/site/BrowserMetrics/data.pma`,
+      "agent/BrowserMetrics/data.pma",
+    ];
+    async function* files() {
+      for (const path of [
+        `${profile}/BrowserMetrics/BrowserMetrics-test.pma`,
+        `${profile}/BrowserMetrics-spare.pma`,
+        ...kept,
+      ])
+        yield { path, content: Buffer.from("fixture") };
+    }
+    await provider.importWorkspace(
+      { id: "computer", botId: "bot", kind: "docker", providerRef: "computer" },
+      files(),
+      context,
+    );
+    expect(write.mock.calls).toHaveLength(kept.length);
+    for (const [index, path] of kept.entries()) {
+      expect(write).toHaveBeenNthCalledWith(
+        index + 1,
+        "http://supervisor.test/computers/computer/files",
+        expect.objectContaining({
+          body: JSON.stringify({
+            path,
+            content: Buffer.from("fixture").toString("base64"),
+            executable: false,
+          }),
+        }),
+      );
+    }
+  });
+
   it("rejects a failed interactive screen instead of returning a viewer fallback", async () => {
     vi.stubGlobal(
       "fetch",

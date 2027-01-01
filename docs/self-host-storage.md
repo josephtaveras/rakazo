@@ -27,6 +27,21 @@ API and worker that start them need that directory on the same host. Remote comp
 including Kubernetes with `OBJECT_STORAGE_BUCKET` set, copy the workspace through the server and
 need no shared directory.
 
+## Managed Chromium disk cache
+
+The managed computer image launcher defaults Chromium, Chrome and Brave to a 128 MiB HTTP disk-cache budget per profile.
+It places the cache in an owner-only directory under the guest's `/tmp`, keyed by the canonical user-data directory and selected Chromium profile.
+This applies to Docker and native VMs running the updated computer image, including the optional browser launched by that wrapper.
+Direct browser launches and providers using their own browser launcher are outside this default.
+An explicit `--disk-cache-dir` or `--disk-cache-size` takes precedence over the corresponding default.
+If the managed cache path is linked or lacks owner-only access, the launcher reports an error instead of using that path.
+
+The default cache stays outside `DATA_DIR`, persistent homes and portable workspace backups.
+The profile path stays the same, and portable saves retain cookies, logins, history, IndexedDB and service-worker state including `CacheStorage`.
+The Chromium budget targets the HTTP cache and does not cap every browser file or the total guest disk.
+The cache can remain in a kept guest's writable layer, and a provider snapshot of the whole guest may still contain it.
+Existing in-home cache files stay in place, and existing saved-cache thresholds and warnings continue measuring the saved copies.
+
 ## Local operator inventory
 
 From a source checkout, select the directories you intend to measure.

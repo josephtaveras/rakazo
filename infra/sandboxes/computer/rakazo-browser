@@ -64,8 +64,10 @@ for arg in "$@"; do
   if [ "$PREV_ARG_WAS_USER_DATA_DIR" -eq 1 ]; then
     ACTUAL_PROFILE="$arg"
     PREV_ARG_WAS_USER_DATA_DIR=0
+    continue
   fi
   case "$arg" in
+    --) break ;;
     --user-data-dir=*) ACTUAL_PROFILE="${arg#*=}"; USER_DATA_DIR_SET=1 ;;
     --user-data-dir) PREV_ARG_WAS_USER_DATA_DIR=1; USER_DATA_DIR_SET=1 ;;
   esac
@@ -520,6 +522,82 @@ FLAGS="--no-sandbox --disable-dev-shm-usage $GPU_FLAGS $LANGUAGE_FLAGS --no-firs
 marker="$ACTUAL_PROFILE/.rakazo-return-profile"
 if [ "$BIN" != "$optional/active/chromium" ] && [ -f "$marker" ] && IFS= read -r previous < "$marker"; then
   set -- "--profile-directory=$previous" "$@"
+fi
+
+# Only the HTTP disk cache gets a new location and budget. Chromium's user data
+# and the rest of the profile stay in the saved home.
+DISK_CACHE_DIR_SET=0
+DISK_CACHE_SIZE_SET=0
+PROFILE_DIRECTORY=Default
+PREV_ARG_WAS_PROFILE_DIRECTORY=0
+for arg in "$@"; do
+  if [ "$PREV_ARG_WAS_PROFILE_DIRECTORY" -eq 1 ]; then
+    PROFILE_DIRECTORY="$arg"
+    PREV_ARG_WAS_PROFILE_DIRECTORY=0
+    continue
+  fi
+  case "$arg" in
+    --) break ;;
+    --disk-cache-dir|--disk-cache-dir=*) DISK_CACHE_DIR_SET=1 ;;
+    --disk-cache-size|--disk-cache-size=*) DISK_CACHE_SIZE_SET=1 ;;
+    --profile-directory=*) PROFILE_DIRECTORY="${arg#*=}" ;;
+    --profile-directory) PREV_ARG_WAS_PROFILE_DIRECTORY=1 ;;
+  esac
+done
+if [ "$DISK_CACHE_SIZE_SET" -eq 0 ]; then
+  set -- --disk-cache-size=134217728 "$@"
+fi
+if [ "$DISK_CACHE_DIR_SET" -eq 0 ]; then
+  cache_dir=$(/usr/bin/python3 -I - "$RAKAZO_HOME" "$ACTUAL_PROFILE" "$PROFILE_DIRECTORY" <<'PY'
+import hashlib
+import os
+import stat
+import sys
+
+home, profile = (os.path.realpath(value) for value in sys.argv[1:3])
+temp = os.path.realpath('/tmp')
+uid = os.geteuid()
+root = f'rakazo-chromium-cache-{uid}'
+# Use the full user-data path, not its basename or the display number. Chromium
+# profiles explicitly selected within that directory get separate caches too.
+key = hashlib.sha256(os.fsencode(profile) + b'\0' + os.fsencode(sys.argv[3])).hexdigest()
+cache = os.path.join(temp, root, key)
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def private_directory(parent, name, device):
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent)
+    except FileExistsError:
+        pass
+    fd = os.open(name, flags, dir_fd=parent)
+    info = os.fstat(fd)
+    if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700 or info.st_dev != device:
+        raise OSError('untrusted directory')
+    return fd, info
+
+
+try:
+    if any(os.path.commonpath((cache, saved)) in (cache, saved) for saved in (home, profile)):
+        raise OSError('cache overlaps saved data')
+    temp_fd = os.open(temp, flags)
+    parent = os.fstat(temp_fd)
+    mode = stat.S_IMODE(parent.st_mode)
+    if parent.st_uid not in (0, uid) or (mode & 0o022 and not mode & stat.S_ISVTX):
+        raise OSError('untrusted temporary directory')
+    root_fd, root_info = private_directory(temp_fd, root, parent.st_dev)
+    cache_fd, cache_info = private_directory(root_fd, key, parent.st_dev)
+    # Compare the named entries again before passing paths to Chromium.
+    if not all(os.path.samestat(os.lstat(name), info) for name, info in (
+        (temp, parent), (os.path.join(temp, root), root_info), (cache, cache_info)
+    )):
+        raise OSError('cache directory changed')
+    print(cache)
+except (OSError, ValueError):
+    sys.exit('could not prepare a private Chromium disk cache')
+PY
+  ) || exit 1
+  set -- "--disk-cache-dir=$cache_dir" "$@"
 fi
 if [ "$USER_DATA_DIR_SET" -eq 0 ]; then
   exec "$BIN" $FLAGS ${PROXY_PAC_URL:+"--proxy-pac-url=$PROXY_PAC_URL"} --user-data-dir="$PROFILE" "$@"

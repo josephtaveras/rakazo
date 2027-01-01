@@ -44,12 +44,12 @@ export function workspaceSaveTimeoutMs(bytes = 0) {
 
 const browserDirectories = [
   ...StorageCacheDirectorySchema.options,
-  "CacheStorage",
   "GrShaderCache",
   "ShaderCache",
   "DawnGraphiteCache",
   "DawnWebGPUCache",
   "GraphiteDawnCache",
+  "BrowserMetrics",
   "Crashpad",
   "startup_cache",
   "cache2",
@@ -75,7 +75,6 @@ const browserDirectories = [
   "ZxcvbnData",
 ];
 const browserFiles = [
-  "BrowserMetrics",
   "BrowserMetrics-spare.pma",
   "DevToolsActivePort",
   "SingletonCookie",
@@ -86,6 +85,8 @@ const browserFiles = [
 ];
 const alternatives = (names: readonly string[]) =>
   names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+const browserProfileRoot =
+  "\\.browser-profiles/[^/]+(/(Default|Profile [0-9]+|Guest Profile|System Profile))?";
 
 // POSIX extended expressions also run in GNU find. Keep the policy here, including the
 // browser's historical name matching, rather than maintaining separate shell exclusions.
@@ -108,8 +109,9 @@ const exclusions: readonly {
     // records in journals such as 000003.log until it compacts them.
     except: "\\.browser-profiles/(.*/)?[0-9]+\\.log",
   },
-  { pattern: `\\.browser-profiles/(.*/)?(${alternatives(browserDirectories)})`, kind: "any" },
-  { pattern: `\\.browser-profiles/(.*/)?(${alternatives(browserFiles)})`, kind: "entry" },
+  // Nested app state such as Service Worker/CacheStorage and IndexedDB is durable.
+  { pattern: `${browserProfileRoot}/(${alternatives(browserDirectories)})`, kind: "any" },
+  { pattern: `${browserProfileRoot}/(${alternatives(browserFiles)})`, kind: "entry" },
 ];
 const rules = exclusions.map((rule) => ({
   ...rule,

@@ -15,7 +15,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { WorkspaceTooLargeError } from "@rakazo/adapter-kit";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkHomeArchive, isArchivePath, packHome, unpackHome } from "./home-archive.js";
+import {
+  checkHomeArchive,
+  DEFAULT_HOME_ARCHIVE_LIMITS,
+  isArchivePath,
+  packHome,
+  packWorkspace,
+  unpackHome,
+} from "./home-archive.js";
+import { WORKSPACE_SAVE_LIMITS } from "./workspace-save-policy.js";
 
 const dirs: string[] = [];
 
@@ -117,6 +125,32 @@ describe("home archive", () => {
     expect(await tree(source)).toEqual(before);
   });
 
+  it("round trips service-worker cache storage and IndexedDB alongside a browser's login state", async () => {
+    const source = await tempDir();
+    const dest = await tempDir();
+    const profile = ".browser-profiles/chromium-bot-fixture/Default";
+    const durable = [
+      "Network/Cookies",
+      "Login Data",
+      "History",
+      "IndexedDB/site/Cache/000012.log",
+      "Service Worker/Database/000003.log",
+      "Service Worker/CacheStorage/site/entry",
+    ];
+    for (const name of [...durable, "Cache/http-entry"]) {
+      const file = path.join(source, profile, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, name);
+    }
+    await unpackHome(packHome(source), dest);
+    const restored = await tree(dest);
+    for (const name of durable) expect(restored[`${profile}/${name}`]).toBe(name);
+    expect(restored[`${profile}/Cache/http-entry`]).toBeUndefined();
+    expect(await readFile(path.join(source, profile, "Cache/http-entry"), "utf8")).toBe(
+      "Cache/http-entry",
+    );
+  });
+
   it("leaves out directories tagged as caches", async () => {
     const source = await tempDir();
     const dest = await tempDir();
@@ -194,6 +228,37 @@ describe("home archive", () => {
       dest,
     );
     expect(await tree(dest)).toEqual({ keep: "ok" });
+  });
+
+  it("restores nested application data from flat archives and drops browser metrics", async () => {
+    const dest = await tempDir();
+    const profile = ".browser-profiles/chromium";
+    const metrics = `${profile}/BrowserMetrics/BrowserMetrics-test.pma`;
+    const spare = `${profile}/BrowserMetrics-spare.pma`;
+    const kept = [
+      `${profile}/Default/Service Worker/CacheStorage/site/BrowserMetrics/keep.pma`,
+      "agent/BrowserMetrics/keep.pma",
+    ];
+    async function* files() {
+      for (const path of [metrics, spare, ...kept]) yield { path, content: Buffer.from(path) };
+    }
+    async function* flatArchive() {
+      const packed = packWorkspace(
+        files(),
+        DEFAULT_HOME_ARCHIVE_LIMITS,
+        WORKSPACE_SAVE_LIMITS,
+        () => {},
+      );
+      for await (const chunk of packed) {
+        if (!Buffer.isBuffer(chunk)) throw new Error("Expected an inline archive chunk");
+        yield chunk;
+      }
+    }
+    await unpackHome(flatArchive(), dest);
+    const restored = await tree(dest);
+    expect(restored[metrics]).toBeUndefined();
+    expect(restored[spare]).toBeUndefined();
+    for (const path of kept) expect(restored[path]).toBe(path);
   });
 
   it("copies links that stay in the home and leaves out the rest", async () => {
