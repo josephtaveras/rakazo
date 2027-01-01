@@ -207,6 +207,8 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "SpaceModelRoleChoice",
   "SpacePolicy",
   "SpaceSettingOverride",
+  "SpaceBrowserCachePreference",
+  "SpaceBrowserCacheHistory",
   "UserModelRoleChoice",
   "UserModelPreference",
   "UserVoicePreference",

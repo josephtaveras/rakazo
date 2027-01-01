@@ -1,13 +1,21 @@
-import { useLingui } from "@lingui/react/macro";
-import type { SpaceStorageInspect, SpaceStorageReport } from "@rakazo/contracts";
-import { SpaceStorageInspectSchema } from "@rakazo/contracts";
+import { Plural, useLingui } from "@lingui/react/macro";
+import type {
+  SpaceStorageInspect,
+  SpaceStoragePreferences,
+  SpaceStorageReport,
+} from "@rakazo/contracts";
+import {
+  MAX_BROWSER_CACHE_RETENTION_DAYS,
+  MAX_BROWSER_CACHE_WARNING_MIB,
+  SpaceStoragePreferencesSchema,
+} from "@rakazo/contracts";
 import { formatFileSize } from "@rakazo/core";
-import { Button, Input, OptionSelect } from "@rakazo/ui-web";
+import { Button, FormActions, Input, OptionSelect, toast } from "@rakazo/ui-web";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRows";
-import { useQueryUserId, useSpaceQueries } from "../../lib/query/query";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import { createSpaceRpc } from "../../lib/query/rpc";
 
 export function SpaceStorageSettings({ spaceId }: { spaceId: string }) {
@@ -46,40 +54,104 @@ function StorageReview({
   userId: string | null;
   spaceId: string;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const client = useMemo(() => createSpaceRpc(spaceId, userId ?? undefined), [spaceId, userId]);
-  const botsRead = useQuery(useSpaceQueries(spaceId).spaceSettings.storageTargets.queryOptions());
+  const queries = useSpaceQueries(spaceId).spaceSettings;
+  const botsRead = useQuery(queries.storageTargets.queryOptions());
+  const preferencesQuery = queries.storagePreferences.queryOptions();
+  const preferencesRead = useQuery(preferencesQuery);
+  const preferences = preferencesRead.isError ? undefined : preferencesRead.data;
   const [selected, setSelected] = useState("");
-  const [days, setDays] = useState("14");
-  const [warning, setWarning] = useState("1024");
-  const id = useId();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [draft, setDraft] = useState<PreferenceDraft | null>(null);
+  const historyQuery = queries.storageHistory.queryOptions();
+  const history = useQuery({ ...historyQuery, enabled: historyOpen && !!preferences });
+  const save = useSave({
+    spaceId,
+    save: (input: SpaceStoragePreferences, rpc) => rpc.spaceSettings.saveStoragePreferences(input),
+    write: (saved, _input, set) => set(preferencesQuery.queryKey, () => saved),
+    stale: [preferencesQuery.queryKey, historyQuery.queryKey],
+    onSaved: () => {
+      setDraft(null);
+      toast.success(t`Preferences saved`);
+    },
+    onFailed: () => void preferencesRead.refetch(),
+    failed: t`Could not save cache review preferences`,
+  });
   const scan = useMutation({
     mutationFn: (input: SpaceStorageInspect) => client.spaceSettings.inspectStorage(input),
+    onError: () => void preferencesRead.refetch(),
     gcTime: 0,
   });
   const bots = botsRead.data?.bots ?? [];
   const canReview = !botsRead.isError && bots.length > 0;
   const botId = canReview ? (bots.find(({ id }) => id === selected)?.id ?? bots[0]?.id) : undefined;
-  const matchesTarget = scan.variables?.botId === botId;
+  const matchesTarget =
+    !!preferences &&
+    scan.variables?.botId === botId &&
+    scan.variables?.preferencesRevision === preferences.revision;
   const resetScan = scan.reset;
   useEffect(() => {
     if (scan.variables && (!canReview || !matchesTarget)) resetScan();
   }, [canReview, matchesTarget, resetScan, scan.variables]);
-  const inventory = SpaceStorageInspectSchema.safeParse({
-    botId,
-    mode: "inventory",
-    warningMiB: warning === "" ? undefined : Number(warning),
-  });
-  const preview = SpaceStorageInspectSchema.safeParse({
-    botId,
-    mode: "preview",
-    retentionDays: Number(days),
-  });
   const pending = matchesTarget && scan.isPending;
+  const canScan = !!botId && !!preferences && !pending && !save.pending;
+  function inspect(mode: SpaceStorageInspect["mode"]) {
+    if (canScan) scan.mutate({ botId, mode, preferencesRevision: preferences.revision });
+  }
 
-  function clearResult(update: (value: string) => void, value: string) {
-    update(value);
-    scan.reset();
+  if (preferences && draft) {
+    return (
+      <PreferenceEditor
+        preferences={preferences}
+        draft={draft}
+        onChange={setDraft}
+        pending={save.pending}
+        onSave={save.run}
+        onCancel={() => setDraft(null)}
+      />
+    );
+  }
+
+  if (preferences && historyOpen) {
+    const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: "medium", timeStyle: "short" });
+    return (
+      <SettingsGroup
+        title={t`Review preference history`}
+        action={
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setHistoryOpen(false)}
+          >{t`Back to review`}</Button>
+        }
+      >
+        {history.isError ? (
+          <SettingsRow
+            label={t`Could not load preference history`}
+            control={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void history.refetch()}
+              >{t`Retry`}</Button>
+            }
+          />
+        ) : history.isPending ? (
+          <SettingsRow label={t`Loading preference history…`} />
+        ) : history.data.length ? (
+          history.data.map((entry) => (
+            <SettingsRow
+              key={entry.revision}
+              label={date.format(new Date(entry.changedAt))}
+              description={<PreferenceSummary preferences={entry} />}
+            />
+          ))
+        ) : (
+          <SettingsRow label={t`No preference changes yet`} />
+        )}
+      </SettingsGroup>
+    );
   }
 
   return (
@@ -87,7 +159,7 @@ function StorageReview({
       <SettingsGroup
         title={t`Browser cache review`}
         action={
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={save.pending}>
             {t`Hide`}
           </Button>
         }
@@ -104,43 +176,10 @@ function StorageReview({
                   disabled={pending}
                   value={botId ?? null}
                   options={bots.map(({ id, name }) => ({ value: id, label: name }))}
-                  onValueChange={(value) => clearResult(setSelected, value)}
-                />
-              }
-            />
-            <SettingsRow
-              label={t`Cache size warning (MiB)`}
-              labelFor={`${id}-threshold`}
-              description={t`For this review only. Leave blank to turn off the warning.`}
-              control={
-                <Input
-                  id={`${id}-threshold`}
-                  className="w-24"
-                  type="number"
-                  min={1}
-                  max={1_048_576}
-                  step={1}
-                  value={warning}
-                  disabled={pending}
-                  onChange={(event) => clearResult(setWarning, event.target.value)}
-                />
-              }
-            />
-            <SettingsRow
-              label={t`Keep caches for (days)`}
-              labelFor={`${id}-retention`}
-              description={t`Applies to this preview only. Browser sessions stay protected.`}
-              control={
-                <Input
-                  id={`${id}-retention`}
-                  className="w-24"
-                  type="number"
-                  min={1}
-                  max={365}
-                  step={1}
-                  value={days}
-                  disabled={pending}
-                  onChange={(event) => clearResult(setDays, event.target.value)}
+                  onValueChange={(value) => {
+                    setSelected(value);
+                    scan.reset();
+                  }}
                 />
               }
             />
@@ -151,16 +190,12 @@ function StorageReview({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={pending || !preview.success}
-                    onClick={() => preview.success && scan.mutate(preview.data)}
+                    disabled={!canScan}
+                    onClick={() => inspect("preview")}
                   >
                     {t`Preview retention`}
                   </Button>
-                  <Button
-                    size="sm"
-                    disabled={pending || !inventory.success}
-                    onClick={() => inventory.success && scan.mutate(inventory.data)}
-                  >
+                  <Button size="sm" disabled={!canScan} onClick={() => inspect("inventory")}>
                     {t`Measure saved caches`}
                   </Button>
                 </>
@@ -185,6 +220,55 @@ function StorageReview({
             }
           />
         )}
+        {preferences ? (
+          <SettingsRow
+            label={t`Review preferences`}
+            description={<PreferenceSummary preferences={preferences} />}
+            control={
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setHistoryOpen(true);
+                  }}
+                  disabled={save.pending}
+                >{t`Change history`}</Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    setDraft({
+                      revision: preferences.revision,
+                      days: String(preferences.retentionDays),
+                      warning:
+                        preferences.warningMiB === null ? "" : String(preferences.warningMiB),
+                    });
+                  }}
+                  disabled={save.pending}
+                >{t`Edit preferences`}</Button>
+              </>
+            }
+          />
+        ) : (
+          <SettingsRow
+            label={
+              preferencesRead.isError
+                ? t`Could not load review preferences`
+                : t`Loading review preferences…`
+            }
+            control={
+              preferencesRead.isError ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void preferencesRead.refetch()}
+                >{t`Retry preferences`}</Button>
+              ) : null
+            }
+          />
+        )}
       </SettingsGroup>
       {pending ? (
         <div role="status" className="text-body-sm text-muted-foreground">
@@ -198,6 +282,116 @@ function StorageReview({
         <StorageReport report={scan.data} preview={scan.variables?.mode === "preview"} />
       ) : null}
     </div>
+  );
+}
+
+type PreferenceDraft = {
+  revision: SpaceStoragePreferences["revision"];
+  days: string;
+  warning: string;
+};
+
+function PreferenceSummary({ preferences }: { preferences: SpaceStoragePreferences }) {
+  const { t } = useLingui();
+  const { retentionDays, warningMiB } = preferences;
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-1">
+      <span>
+        <Plural value={retentionDays} one="# day" other="# days" />
+      </span>
+      <span>{warningMiB === null ? t`Warning off` : t`Warn at ${warningMiB} MiB allocated`}</span>
+    </span>
+  );
+}
+
+function PreferenceEditor({
+  preferences,
+  draft,
+  pending,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  preferences: SpaceStoragePreferences;
+  draft: PreferenceDraft;
+  pending: boolean;
+  onChange: (next: PreferenceDraft) => void;
+  onSave: (next: SpaceStoragePreferences) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useLingui();
+  const id = useId();
+  const parsed = SpaceStoragePreferencesSchema.safeParse({
+    revision: draft.revision,
+    retentionDays: Number(draft.days),
+    warningMiB: draft.warning === "" ? null : Number(draft.warning),
+  });
+  const stale = draft.revision !== preferences.revision;
+  const changed =
+    parsed.success &&
+    (parsed.data.retentionDays !== preferences.retentionDays ||
+      parsed.data.warningMiB !== preferences.warningMiB);
+  return (
+    <SettingsGroup title={t`Edit review preferences`}>
+      <SettingsRow
+        label={t`Retention preview (days)`}
+        labelFor={`${id}-retention`}
+        description={t`Sets the age used in previews. Saving keeps all files.`}
+        control={
+          <Input
+            id={`${id}-retention`}
+            className="w-24"
+            type="number"
+            min={1}
+            max={MAX_BROWSER_CACHE_RETENTION_DAYS}
+            step={1}
+            value={draft.days}
+            disabled={pending || stale}
+            onChange={(event) => onChange({ ...draft, days: event.target.value })}
+          />
+        }
+      />
+      <SettingsRow
+        label={t`Allocated size warning (MiB)`}
+        labelFor={`${id}-threshold`}
+        description={t`Leave blank to turn off the warning.`}
+        control={
+          <Input
+            id={`${id}-threshold`}
+            className="w-24"
+            type="number"
+            min={1}
+            max={MAX_BROWSER_CACHE_WARNING_MIB}
+            step={1}
+            value={draft.warning}
+            disabled={pending || stale}
+            onChange={(event) => onChange({ ...draft, warning: event.target.value })}
+          />
+        }
+      />
+      <SettingsRow
+        label={
+          stale
+            ? t`Preferences changed. Open the editor again to use the latest values.`
+            : undefined
+        }
+        control={
+          <FormActions>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={pending}
+              onClick={onCancel}
+            >{t`Cancel`}</Button>
+            <Button
+              size="sm"
+              disabled={!changed || stale || pending}
+              onClick={() => parsed.success && onSave(parsed.data)}
+            >{t`Save preferences`}</Button>
+          </FormActions>
+        }
+      />
+    </SettingsGroup>
   );
 }
 

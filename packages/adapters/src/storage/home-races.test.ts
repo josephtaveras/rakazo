@@ -8,7 +8,7 @@ import { LocalAgentHomeStore } from "./home.js";
 
 vi.mock("./file-handle-path.js", async (importOriginal) => {
   const actual = await importOriginal<typeof FileHandlePathModule>();
-  return { fileHandlePath: vi.fn(actual.fileHandlePath) };
+  return { ...actual, fileHandlePath: vi.fn(actual.fileHandlePath) };
 });
 
 const race = vi.hoisted(() => ({

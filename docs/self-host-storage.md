@@ -42,6 +42,58 @@ The Chromium budget targets the HTTP cache and does not cap every browser file o
 The cache can remain in a kept guest's writable layer, and a provider snapshot of the whole guest may still contain it.
 Existing in-home cache files stay in place, and existing saved-cache thresholds and warnings continue measuring the saved copies.
 
+## Saved browser cache review preferences
+
+Space owners can save a retention preview age and an optional allocated size warning in Space Settings on web or desktop.
+The preferences apply only to that owner's saved cache reviews in that Space.
+The review preference history shows up to the latest 20 changes for the current owner and Space.
+Saving preferences leaves files in place and records only preference values, their revision and when they changed.
+
+On macOS and Linux, a local review requires a per-home lock established by a normal home write.
+The storage process also establishes the lock anchor when preparing a legacy home for start.
+Docker supervisor create and resume share that lock with cooperating storage writers using the same data filesystem.
+A held exclusive lock prevents a managed attachment for that home until the operation has returned, including after cancellation is requested.
+Independent host writes, other engines and processes running an older build remain outside that boundary.
+
+## Offline browser cache preflight
+
+From the source checkout root on the Docker host, an operator can check a single owner's saved local Team Computer and bot.
+Use the deployment's configured absolute host `DATA_DIR`, the local Docker Unix socket, and a loopback `RAKAZO_MAINTENANCE_DATABASE_URL` for its runtime database role.
+Supply the approved computer home revision and browser cache preferences revision (`default` if preferences have never been saved).
+
+```sh
+pnpm exec tsx apps/api/src/cli/browser-cache-preflight.ts --offline \
+  --data-dir /srv/example/data --docker-socket /run/docker.sock \
+  --space SPACE_ID --owner OWNER_ID --bot BOT_ID --computer COMPUTER_ID \
+  --home-revision HOME_REVISION --preferences-revision default
+```
+
+`--offline` selects the read-only check and supplies no evidence about attachments.
+The command requires the selected root to resolve to `DATA_DIR` and its saved revision marker to equal the authorized computer revision.
+Changes or ambiguity in ownership, scope, revision or storage evidence can prevent the check.
+Existing database and per-home locks serialize the check with cooperating lifecycle claims and home writers for this target and release at the end.
+
+The engine check includes stopped containers because they retain configured bind mounts and can restart on them.
+`attached` protects a matching bind or observable alias.
+`unconfirmed` means the selected engine supplied no verified matching bind or its metadata was incomplete.
+`not_checked` means the command could not establish the target and saved revision well enough to inspect the engine.
+Docker proxies, other engines, mount namespaces, named volumes, old processes and independent host or Docker writers can remain outside these observations.
+The configured root is an operator trust input, and storage metadata cannot distinguish a clone that copies the revision marker with the tree.
+
+This command is advisory and leaves files, containers and database rows in place.
+Its scope is the existing saved Chromium `Cache`, `Code Cache` and `GPUCache` review for the selected bot.
+JSON reports always contain `detachment: "unsupported_provider"` and `cleanupAuthorized: false`.
+The command exits `2` for an attached or busy target, `3` for inconclusive or refused evidence, and `1` for invocation or operational errors.
+Use the invocation above to preserve these codes in shell scripts.
+Every outcome blocks a subsequent command chained with `&&`.
+Docker's engine interface can inspect configured mounts, including stopped containers, but supplies no exclusive reservation for the bind source or volume.
+A reservation would have to confirm existing attachments are detached and fence new mounts, starts, restarts and direct writes to this exact home until the operation settles.
+The supervisor's per-home lock excludes cooperating app processes, while Engine API clients can start or attach containers independently of that lock.
+OrbStack adds a VM mount namespace that a host socket inspection cannot authenticate as the host's complete filesystem view.
+Local saved-copy reviews and object-store cache operations use storage-process locks.
+The currently configured sandbox kind cannot establish whether historical mounts of the same workspace are gone.
+The remote-disk interface can revoke a known guest token, while new token issuance and direct file writes remain available.
+
 ## Local operator inventory
 
 From a source checkout, select the directories you intend to measure.

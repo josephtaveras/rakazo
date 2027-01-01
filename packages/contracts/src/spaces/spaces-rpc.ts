@@ -23,7 +23,9 @@ import {
 } from "./space.js";
 import { SpacePolicySchema, SpacePolicyViewSchema } from "./space-policy.js";
 import {
+  SpaceStorageHistorySchema,
   SpaceStorageInspectSchema,
+  SpaceStoragePreferencesSchema,
   SpaceStorageReportSchema,
   SpaceStorageTargetsSchema,
 } from "./storage.js";
@@ -173,6 +175,11 @@ export const spacesRpc = {
   spaceSettings: {
     storageTargets: oc.output(SpaceStorageTargetsSchema.nullable()),
     inspectStorage: oc.input(SpaceStorageInspectSchema).output(SpaceStorageReportSchema.nullable()),
+    storagePreferences: oc.output(SpaceStoragePreferencesSchema),
+    saveStoragePreferences: oc
+      .input(SpaceStoragePreferencesSchema)
+      .output(SpaceStoragePreferencesSchema),
+    storageHistory: oc.output(SpaceStorageHistorySchema),
     browser: oc.output(
       z
         .object({

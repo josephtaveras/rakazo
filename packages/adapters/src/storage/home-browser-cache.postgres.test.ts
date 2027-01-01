@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtempDisposable, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { SpaceStorageInspectSchema, SpaceStorageReportSchema } from "@rakazo/contracts";
 import {
   browserProfilePathForScreen,
   DEFAULT_DESKTOP_ENV,
 } from "@rakazo/core/node/desktop-runtime";
+import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import {
   asSystem,
@@ -24,11 +26,16 @@ import {
   listOwnedBrowserStorageTargets,
   previewOwnedBrowserCaches,
 } from "./home-browser-cache.js";
+import { preflightLocalDockerHome } from "./home-maintenance.js";
 
 const runtimeUrl = process.env.DATABASE_URL;
 const migrationUrl = process.env.DATABASE_MIGRATION_URL;
 const describePostgres =
-  process.env.VERIFY_DATABASE === "1" && runtimeUrl && migrationUrl && runtimeUrl !== migrationUrl
+  (process.platform === "darwin" || process.platform === "linux") &&
+  process.env.VERIFY_DATABASE === "1" &&
+  runtimeUrl &&
+  migrationUrl &&
+  runtimeUrl !== migrationUrl
     ? describe
     : describe.skip;
 
@@ -104,6 +111,7 @@ describePostgres("owned local browser cache preview (PostgreSQL)", () => {
     });
     computerId = linked.computer!.id;
     homeKey = linked.computer!.homeKey;
+    await store.withRevisionWrite(homeKey, async () => {});
     const member = { ...actor, userId: memberId, email: `${memberId}@rakazo.test` };
     await system.user.create({ data: { id: memberId, email: member.email, name: "Cache member" } });
     await system.member.create({
@@ -239,5 +247,166 @@ describePostgres("owned local browser cache preview (PostgreSQL)", () => {
     expect(preview.warningReached).toBe(false);
     expect(preview.entries[0]).toMatchObject({ status: "candidate", logicalBytes: "4" });
     expect(preview.entries[1]).toMatchObject({ status: "protected", reason: "recent" });
+  });
+
+  async function offlineTarget() {
+    const homeRevision = await store.withRevisionWrite(homeKey, (_, publish) => publish());
+    await system.computer.update({
+      where: { id: computerId },
+      data: { kind: "docker", state: "stopped", updatedAt: old, homeRevision },
+    });
+    return {
+      spaceId: identity.spaceId,
+      userId: identity.userId,
+      botId,
+      computerId,
+      homeRevision,
+      preferencesRevision: null,
+    };
+  }
+
+  it("locks the selected offline scope with the runtime role and rejects stale or foreign evidence", async () => {
+    const target = await offlineTarget();
+    const signal = new AbortController().signal;
+    let inspections = 0;
+    const engine = async () => {
+      inspections++;
+      return "attached" as const;
+    };
+    const verified = await preflightLocalDockerHome(db.prisma, store, target, signal, engine);
+    expect(verified).toMatchObject({
+      status: "preflight_only",
+      attachment: "attached",
+      entries: [{ status: "protected" }, { status: "protected" }, { status: "protected" }],
+    });
+    expect(inspections).toBe(1);
+
+    await using other = await mkdtempDisposable(path.join(tmpdir(), "rakazo-other-home-pg-"));
+    const otherStore = new LocalAgentHomeStore(other.path);
+    await otherStore.withRevisionWrite(homeKey, (_, publish) => publish());
+    await expect(
+      preflightLocalDockerHome(db.prisma, otherStore, target, signal, engine),
+    ).resolves.toMatchObject({
+      status: "preflight_only",
+      attachment: "not_checked",
+    });
+    for (const refused of [
+      { ...target, userId: memberId, botId: memberBotId },
+      { ...target, spaceId: randomUUID() },
+      { ...target, homeRevision: "different" },
+      { ...target, computerId: randomUUID() },
+    ]) {
+      await expect(
+        preflightLocalDockerHome(db.prisma, store, refused, signal, engine),
+      ).resolves.toEqual({ status: "target_refused" });
+    }
+    await expect(
+      preflightLocalDockerHome(
+        db.prisma,
+        store,
+        { ...target, preferencesRevision: randomUUID() },
+        signal,
+        engine,
+      ),
+    ).rejects.toThrow("preferences changed");
+    expect(inspections).toBe(1);
+    await expect(
+      preflightLocalDockerHome(db.prisma, store, target, signal, async () => "unconfirmed"),
+    ).resolves.toMatchObject({
+      status: "preflight_only",
+      attachment: "unconfirmed",
+      entries: Array.from({ length: 3 }, () => ({ status: "protected" })),
+    });
+  });
+
+  it.each(["complete", "cancel", "engine_error"] as const)(
+    "releases a competing boot claim after offline preflight %s",
+    async (mode) => {
+      const target = await offlineTarget();
+      const controller = new AbortController();
+      const checking = deferred<void>();
+      const finish = deferred<void>();
+      const tested = preflightLocalDockerHome(
+        db.prisma,
+        store,
+        target,
+        controller.signal,
+        async () => {
+          checking.resolve();
+          await finish.promise;
+          if (mode === "engine_error") throw new Error("synthetic engine error");
+          return "unconfirmed";
+        },
+      );
+      const result =
+        mode === "cancel"
+          ? expect(tested).rejects.toThrow()
+          : expect(tested).resolves.toMatchObject({ status: "preflight_only" });
+      // Fail immediately if role or SQL validation prevents entry into preflight.
+      await Promise.race([
+        checking.promise,
+        tested.then(() => {
+          throw new Error("Preflight never reached the engine");
+        }),
+      ]);
+      const attempt = runAsTenant(target, () =>
+        db.prisma.computer.updateMany({
+          where: {
+            id: computerId,
+            state: "stopped",
+            homeRevision: target.homeRevision,
+            updatedAt: old,
+          },
+          data: { state: "booting" },
+        }),
+      );
+      try {
+        await expect(
+          system.$transaction(
+            async (tx) => tx.$queryRaw`
+        SELECT id FROM computers WHERE id = ${computerId} FOR UPDATE NOWAIT
+      `,
+          ),
+        ).rejects.toThrow(/could not obtain lock/i);
+        expect(await Promise.race([attempt.then(() => true), setTimeout(100, false)])).toBe(false);
+        if (mode === "cancel") {
+          controller.abort();
+          await result;
+          await expect(attempt).resolves.toEqual({ count: 1 });
+        }
+      } finally {
+        finish.resolve();
+        await result;
+        await expect(attempt).resolves.toEqual({ count: 1 });
+      }
+    },
+  );
+
+  it("reports a busy lifecycle row without waiting or querying the engine", async () => {
+    const target = await offlineTarget();
+    const locked = deferred<void>();
+    const release = deferred<void>();
+    const competing = system.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM computers WHERE id = ${computerId} FOR UPDATE NOWAIT`;
+      locked.resolve();
+      await release.promise;
+    });
+    try {
+      await Promise.race([locked.promise, competing]);
+      await expect(
+        preflightLocalDockerHome(
+          db.prisma,
+          store,
+          target,
+          new AbortController().signal,
+          async () => {
+            throw new Error("Unexpected engine call");
+          },
+        ),
+      ).resolves.toEqual({ status: "busy" });
+    } finally {
+      release.resolve();
+      await competing;
+    }
   });
 });

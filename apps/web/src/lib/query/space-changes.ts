@@ -11,6 +11,11 @@ type Procedure = {
   [Router in keyof RpcClient & string]: readonly [Router, keyof RpcClient[Router] & string];
 }[keyof RpcClient & string];
 
+const STORAGE_PREFERENCE_READS = [
+  ["spaceSettings", "storagePreferences"],
+  ["spaceSettings", "storageHistory"],
+] as const satisfies readonly Procedure[];
+
 const READS: Record<ReadChangeKind, readonly Procedure[]> = {
   browserRouting: [
     ["bots", "browserEgress"],
@@ -43,6 +48,7 @@ const READS: Record<ReadChangeKind, readonly Procedure[]> = {
     ["approvalRules", "effective"],
     ["autoReview", "get"],
     ["spaceSettings", "overrides"],
+    ...STORAGE_PREFERENCE_READS,
     ["models", "credentials"],
     ["models", "forRole"],
     ["models", "list"],
@@ -150,9 +156,15 @@ const hasScopeInput = (options: unknown) => {
 };
 
 export function refreshSpaceMembers() {
+  const ownerReads = [
+    "spaceSettings.storageTargets",
+    ...STORAGE_PREFERENCE_READS.map((path) => path.join(".")),
+  ];
   const filters: QueryFilters = {
     predicate: ({ queryKey: [path] }) =>
-      Array.isArray(path) && path.slice(-3).join(".") === "spaces.members.list",
+      Array.isArray(path) &&
+      (path.slice(-3).join(".") === "spaces.members.list" ||
+        ownerReads.includes(path.slice(-2).join("."))),
   };
   return refreshQueriesAfterInFlight(queryClient, filters);
 }

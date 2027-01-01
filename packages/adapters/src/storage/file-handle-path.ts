@@ -1,6 +1,7 @@
-import { mkdir, readlink, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import path from "node:path";
 import { ClientError } from "@rakazo/core";
+import { mkdirInPosixDirectory, posixHandlePath } from "@rakazo/core/node/local-home-lock";
 import type { LibraryHandle } from "koffi";
 import koffi from "koffi";
 import {
@@ -11,31 +12,17 @@ import {
 
 type KoffiFunction = ReturnType<LibraryHandle["func"]>;
 
-let getPath: KoffiFunction | undefined;
 let getNodeHandle: KoffiFunction | undefined;
 
 /** Resolve the opened object, never the pathname that was used to open it. */
 export async function fileHandlePath(fd: number): Promise<string> {
-  if (process.platform === "linux") {
-    // readlink preserves the kernel's path even if an ancestor has since been
-    // replaced. realpath would follow the replacement and lose that guarantee.
-    return readlink(`/proc/self/fd/${fd}`);
-  }
   if (process.platform === "win32") {
     // Node descriptors belong to its own CRT. Looking them up in msvcrt.dll
     // can return an invalid or unrelated handle from a different descriptor table.
     getNodeHandle ??= koffi.load(null).func("intptr_t __cdecl uv_get_osfhandle(int fd)");
     return pathFromWindowsHandle(getNodeHandle(fd) as number | bigint);
   }
-  if (process.platform === "darwin") {
-    getPath ??= koffi.load("/usr/lib/libSystem.B.dylib").func("int fcntl(int fd, int cmd, ...)");
-    const buffer = Buffer.alloc(1024); // Darwin MAXPATHLEN
-    const result = getPath(fd, 50 /* F_GETPATH */, "void *", buffer) as number;
-    const end = buffer.indexOf(0);
-    if (result !== 0 || end <= 0) throw new Error("Cannot resolve the opened home file");
-    return buffer.toString("utf8", 0, end);
-  }
-  throw new Error("Cannot securely read home files on this platform");
+  return posixHandlePath(fd);
 }
 
 export class InvalidHomeFileError extends ClientError {
@@ -44,7 +31,6 @@ export class InvalidHomeFileError extends ClientError {
   }
 }
 
-let mkdirAt: KoffiFunction | undefined;
 let renameAt: KoffiFunction | undefined;
 
 function assertChildName(name: string) {
@@ -54,20 +40,11 @@ function assertChildName(name: string) {
 
 export async function mkdirInDirectory(parentFd: number, name: string) {
   assertChildName(name);
-  if (process.platform === "linux") return mkdir(`/proc/self/fd/${parentFd}/${name}`);
   if (process.platform === "win32") {
     mkdirChildViaDirectoryFdWin32(parentFd, name);
     return;
   }
-  if (process.platform !== "darwin")
-    throw new Error("Cannot securely create home directories on this platform");
-  mkdirAt ??= koffi
-    .load("/usr/lib/libSystem.B.dylib")
-    .func("int mkdirat(int, const char *, uint16_t)");
-  if (mkdirAt(parentFd, name, 0o777) !== 0) {
-    if (koffi.errno() === koffi.os.errno.EEXIST) return;
-    throw new Error("Cannot create home directory");
-  }
+  return mkdirInPosixDirectory(parentFd, name);
 }
 
 /** Install into the held directory even when its original name has been replaced. */

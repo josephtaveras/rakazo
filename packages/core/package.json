@@ -461,6 +461,11 @@
       "development": "./src/node/desktop-stack-lock.ts",
       "default": "./src/node/desktop-stack-lock.ts"
     },
+    "./node/local-home-lock": {
+      "types": "./src/node/local-home-lock.ts",
+      "development": "./src/node/local-home-lock.ts",
+      "default": "./src/node/local-home-lock.ts"
+    },
     "./node/desktop-stack-identity": {
       "types": "./src/node/desktop-stack-identity.ts",
       "development": "./src/node/desktop-stack-identity.ts",
@@ -493,6 +498,7 @@
     "hast-util-to-html": "9.0.7",
     "hast-util-to-text": "4.0.5",
     "json5": "2.2.3",
+    "koffi": "3.5.0",
     "linkify-it": "5.0.2",
     "mdast-util-to-hast": "13.2.2",
     "remark-breaks": "4.0.0",

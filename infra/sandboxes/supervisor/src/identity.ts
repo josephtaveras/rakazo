@@ -78,9 +78,14 @@ export function isRakazoContainer(
   return isManagedComputer(info, botId, spaceId, COMPUTER_IMAGE);
 }
 
-export function assertBotHomePath(homePath: string, botId: string) {
-  const expected = path.join(dataDir, "homes", botId);
-  if (homePath !== expected) {
+export function assertBotHomePath(homePath: string, botId: string, root = dataDir) {
+  const homes = path.join(root, "homes");
+  const expected = path.join(homes, botId);
+  if (
+    path.dirname(expected) !== homes ||
+    path.basename(expected) !== botId ||
+    homePath !== expected
+  ) {
     throw new Error("computer home must be the bot's home directory");
   }
 }

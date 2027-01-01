@@ -1,7 +1,9 @@
-import type * as NodeFsPromises from "node:fs/promises";
+import { mkdir, mkdtempDisposable, realpath, symlink } from "node:fs/promises";
 import http from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { tryHomeReviewLock, withLocalHomeWriter } from "@rakazo/core/node/local-home-lock";
 import { resolveSupervisorToken } from "@rakazo/core/node/secrets-guard";
 import { deferred } from "@rakazo/core/test-async";
 import type { Hono } from "hono";
@@ -48,20 +50,34 @@ vi.mock("./egress-probe.js", () => ({
   EgressNotEnforced: class EgressNotEnforced extends Error {},
   verifyRestrictedEgress: mocks.verifyRestrictedEgress,
 }));
-vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof NodeFsPromises>()),
-  mkdir: vi.fn(),
-}));
-
 let screen: http.Server;
 let screenPort: string;
+let data: Awaited<ReturnType<typeof mkdtempDisposable>>;
+
+function homeBind(botId = "bot", Source = path.join(process.env.DATA_DIR!, "homes", botId)) {
+  return {
+    Type: "bind",
+    Source,
+    Destination: "/home/rakazo",
+    Mode: "",
+    RW: true,
+    Propagation: "rprivate",
+  };
+}
+
+async function prepareHome(botId: string) {
+  const home = path.join(process.env.DATA_DIR!, "homes", botId);
+  await withLocalHomeWriter(home, () => mkdir(home, { recursive: true }));
+}
 
 beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
   mocks.verifyRestrictedEgress.mockResolvedValue(undefined);
   vi.stubEnv("HOSTNAME", "");
-  vi.stubEnv("DATA_DIR", "/tmp/rakazo-loopback-test");
+  data = await mkdtempDisposable(path.join(tmpdir(), "rakazo-loopback-"));
+  vi.stubEnv("DATA_DIR", await realpath(data.path));
+  await prepareHome("bot");
   vi.stubEnv("SANDBOX_SCREEN_NETWORK", "published");
   vi.stubEnv("SANDBOX_SCREEN_HOST", "127.0.0.1");
   screen = http.createServer((_req, res) => res.end("ok"));
@@ -77,9 +93,34 @@ afterEach(async () => {
     screen.close(() => resolve());
     screen.closeAllConnections();
   });
+  await data.remove();
 });
 
 describe("computer loopback provision lifecycle", () => {
+  it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+    "refuses managed provisioning before Docker work while its home is exclusively held",
+    async () => {
+      const { supervisorApp } = await import("./index.js");
+      const homePath = path.join(process.env.DATA_DIR!, "homes", "bot");
+      const lock = await tryHomeReviewLock(homePath);
+      if (typeof lock === "string") throw new Error("Missing fixture lock");
+      await using _hold = lock.handle;
+      const response = await supervisorApp.request("/computers", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${resolveSupervisorToken(process.env)}`,
+          "content-type": "application/json",
+          "x-rakazo-bot-id": "bot",
+          "x-rakazo-space-id": "space",
+        },
+        body: JSON.stringify({ botId: "bot", spaceId: "space", homePath }),
+      });
+      expect(response.status).toBe(409);
+      expect(mocks.docker.listContainers).not.toHaveBeenCalled();
+      expect(mocks.docker.createContainer).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { error: new Error("daemon unavailable"), status: 500 },
     { error: Object.assign(new Error("permission denied"), { statusCode: 403 }), status: 500 },
@@ -337,8 +378,12 @@ describe("computer loopback provision lifecycle", () => {
     vi.stubEnv("SANDBOX_CONTROL_VIA_LOOPBACK", String(enabled));
     const { supervisorApp } = await import("./index.js");
     const homePath = path.join(process.env.DATA_DIR!, "homes", "bot");
+    const bindSource =
+      enabled || !resumed ? homePath : path.join(process.env.DATA_DIR!, "legacy-home-alias");
+    if (bindSource !== homePath) await symlink(homePath, bindSource, "junction");
     const info = {
       Image: "test-image-id",
+      Mounts: [homeBind("bot", bindSource)],
       Config: {
         User: hostComputerUser(),
         Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
@@ -430,6 +475,7 @@ describe("provisioning network rollback", () => {
     homePath = path.join(process.env.DATA_DIR!, "homes", "bot"),
     botId = "bot",
   ) {
+    await prepareHome(botId);
     const { supervisorApp } = await import("./index.js");
     return supervisorApp.request("/computers", {
       method: "POST",
@@ -541,6 +587,7 @@ describe("provisioning network rollback", () => {
       remove: vi.fn().mockResolvedValue(undefined),
       inspect: vi.fn().mockResolvedValue({
         Image: "old-image",
+        Mounts: [homeBind()],
         Config: {
           Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
         },
@@ -702,6 +749,7 @@ describe("restricted egress rekeying", () => {
     const homePath = path.join(process.env.DATA_DIR!, "homes", "bot");
     const info = {
       Image: "test-image-id",
+      Mounts: [homeBind()],
       Config: {
         User: hostComputerUser(),
         Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
@@ -976,6 +1024,7 @@ describe("space computer limit enforcement", () => {
     spaceId = "space-1",
     homePath = path.join(process.env.DATA_DIR!, "homes", botId),
   ) {
+    await prepareHome(botId);
     const { supervisorApp } = await import("./index.js");
     return supervisorApp.request("/computers", {
       method: "POST",
@@ -1044,6 +1093,7 @@ describe("space computer limit enforcement", () => {
       id: "existing-container",
       inspect: vi.fn().mockResolvedValue({
         Image: "image",
+        Mounts: [homeBind("bot-existing")],
         Config: {
           User: hostComputerUser(process.getuid?.(), process.getgid?.()),
           Labels: {
@@ -1105,6 +1155,7 @@ describe("space computer limit enforcement", () => {
       id: "detached-container",
       inspect: vi.fn().mockResolvedValue({
         Image: "image",
+        Mounts: [homeBind("bot-detached")],
         Config: {
           User: hostComputerUser(process.getuid?.(), process.getgid?.()),
           Labels: {
@@ -1232,6 +1283,7 @@ describe("space computer limit enforcement", () => {
       id: "existing-incompatible",
       inspect: vi.fn().mockResolvedValue({
         Image: "stale-image",
+        Mounts: [homeBind("bot-existing")],
         Config: {
           User: hostComputerUser(process.getuid?.(), process.getgid?.()),
           Labels: {
@@ -1966,6 +2018,7 @@ describe("screen registry across run boundaries", () => {
     const gate = deferred();
     const info = {
       Image: "old-image",
+      Mounts: [homeBind()],
       Config: {
         User: hostComputerUser(),
         Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
@@ -2777,6 +2830,7 @@ describe("computer network reclaim", () => {
     function stoppedComputer(networks: Record<string, { NetworkID: string }>) {
       const info = {
         Image: "image",
+        Mounts: [homeBind()],
         Config: {
           User: hostComputerUser(),
           Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
@@ -2908,6 +2962,7 @@ describe("computer network reclaim", () => {
         id: "existing",
         inspect: vi.fn().mockResolvedValue({
           Image: "image",
+          Mounts: [homeBind()],
           Config: {
             User: hostComputerUser(),
             Labels: { "rakazo.managed": "true", "rakazo.botId": "bot", "rakazo.spaceId": "space" },
@@ -2973,6 +3028,7 @@ describe("computer network reclaim", () => {
         inspect: vi.fn(() =>
           Promise.resolve({
             Image: "image",
+            Mounts: [homeBind()],
             Config: {
               User: hostComputerUser(),
               Labels: {

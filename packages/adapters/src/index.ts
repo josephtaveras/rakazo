@@ -433,6 +433,7 @@ export {
   listOwnedBrowserStorageTargets,
 } from "./storage/home-browser-cache.js";
 export type { HomeCacheOptions } from "./storage/home-cache-lock.js";
+export { preflightLocalDockerHome } from "./storage/home-maintenance.js";
 export { exportLocalHome } from "./storage/home-object.js";
 export * from "./storage/home-object-store.js";
 export { RemoteDiskAgentHomeStore } from "./storage/home-remote-disk.js";

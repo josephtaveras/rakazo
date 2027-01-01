@@ -191,7 +191,7 @@ export default function SpaceSettings() {
         <SettingsGroup>
           <SettingsRow
             title={t`Browser cache review`}
-            detail={t`Review saved browser caches in Space Settings on web or desktop.`}
+            detail={t`Review saved browser caches and edit preferences in Space Settings on web or desktop.`}
           />
         </SettingsGroup>
       ) : null}

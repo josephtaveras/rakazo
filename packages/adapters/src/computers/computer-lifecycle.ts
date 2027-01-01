@@ -17,6 +17,7 @@ import {
   isAbortError,
   isRetryableError,
 } from "@rakazo/core";
+import { withLocalHomeWriter } from "@rakazo/core/node/local-home-lock";
 import { parseScreenLeaseId } from "@rakazo/core/node/screen-lease";
 import type { PrismaClient } from "@rakazo/db";
 import { computerServesBot, parseComputerMode, planComputerStart } from "@rakazo/db";
@@ -479,7 +480,7 @@ export async function provisionComputer(
       if (cache) await cache.hydrate(existing.homeKey, { mount });
       else if (remoteDisk) await remoteDisk.hydrate(existing.homeKey, context, { mount });
     }
-    await mkdir(homePath, { recursive: true });
+    await withLocalHomeWriter(homePath, () => mkdir(homePath, { recursive: true }));
     await onProgress?.("recreating");
     const owner = await computerOwnerLocale(deps.prisma, existing.userId);
     const markBoot = (

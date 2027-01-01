@@ -5,6 +5,22 @@ export const StorageCacheDirectorySchema = z.enum(["Cache", "Code Cache", "GPUCa
 const cachePath = z.templateLiteral(["Default/", StorageCacheDirectorySchema]);
 const bytes = z.string().regex(/^(0|[1-9][0-9]*)$/);
 
+export const DEFAULT_BROWSER_CACHE_RETENTION_DAYS = 14;
+export const MAX_BROWSER_CACHE_RETENTION_DAYS = 365;
+export const MAX_BROWSER_CACHE_WARNING_MIB = 1_048_576;
+const retentionDays = z.int().min(1).max(MAX_BROWSER_CACHE_RETENTION_DAYS);
+const warningMiB = z.int().min(1).max(MAX_BROWSER_CACHE_WARNING_MIB);
+const revision = z.uuid().nullable();
+
+export const SpaceStoragePreferencesSchema = z.strictObject({
+  retentionDays,
+  warningMiB: warningMiB.nullable(),
+  revision,
+});
+export const SpaceStorageHistorySchema = z.array(
+  SpaceStoragePreferencesSchema.extend({ revision: z.uuid(), changedAt: z.iso.datetime() }),
+);
+
 export const SpaceStorageTargetsSchema = z.object({
   bots: z.array(z.object({ id: Id, name: z.string() })),
 });
@@ -12,8 +28,9 @@ export const SpaceStorageTargetsSchema = z.object({
 export const SpaceStorageInspectSchema = z.object({
   botId: Id,
   mode: z.enum(["inventory", "preview"]),
-  retentionDays: z.int().min(1).max(365).default(14),
-  warningMiB: z.int().min(1).max(1_048_576).optional(),
+  retentionDays: retentionDays.optional(),
+  warningMiB: warningMiB.optional(),
+  preferencesRevision: revision.optional(),
 });
 
 const SpaceStorageEntrySchema = z.discriminatedUnion("status", [
@@ -51,3 +68,4 @@ export const SpaceStorageReportSchema = z.object({
 
 export type SpaceStorageInspect = z.output<typeof SpaceStorageInspectSchema>;
 export type SpaceStorageReport = z.output<typeof SpaceStorageReportSchema>;
+export type SpaceStoragePreferences = z.infer<typeof SpaceStoragePreferencesSchema>;

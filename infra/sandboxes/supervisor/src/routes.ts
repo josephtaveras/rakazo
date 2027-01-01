@@ -63,9 +63,9 @@ import {
   runFileHelper,
   writeContainerFile,
 } from "./exec.js";
+import { bindHomeMatches, HomeAttachRefused, withManagedHomeAttach } from "./home-attachment.js";
 import { assertComputerHomeWritable } from "./home-ownership.js";
 import {
-  assertBotHomePath,
   ComputerIdentityError,
   countSpaceContainers,
   findBotContainer,
@@ -174,20 +174,17 @@ app.post("/computers", async (c) => {
       botId: body.botId,
       spaceId: body.spaceId,
     });
-    return await withBotLifecycleLock(body.botId, async () => {
+    const serviceHomePath = path.resolve(body.homePath);
+    return await withManagedHomeAttach(body.botId, serviceHomePath, c.req.raw.signal, async () => {
       await ensureComputerEgress();
-      // Docker resolves the render node anew on every start, so check it again now.
       const gpu = computerGpu && resolveComputerGpu();
       const runtimeInfo = await inspectSupervisorContainer();
-      // A containerized supervisor's host paths (data directory, Docker socket) are known only now.
       assertComputerMountSources(
         computerMounts,
         (runtimeInfo?.Mounts ?? []).map((mount) => mount.Source),
       );
       const networkMode = computerNetworkName(body.botId, runtimeInfo);
       const networkOwner = computerNetworkOwnerFor(dataDir, runtimeInfo);
-      const serviceHomePath = path.resolve(body.homePath);
-      assertBotHomePath(serviceHomePath, body.botId);
       const hostUid = process.getuid?.();
       const hostGid = process.getgid?.();
       // The API normally creates the home. A non-root standalone supervisor may
@@ -204,6 +201,8 @@ app.post("/computers", async (c) => {
       const existing = await findBotContainer(body.botId, body.spaceId);
       if (existing) {
         const info = await existing.inspect();
+        if (!storage.homeVolume && !(await bindHomeMatches(info, storage.homePath)))
+          throw new HomeAttachRefused("Existing computer home binding changed");
         const desired = await docker.getImage(COMPUTER_IMAGE).inspect();
         const controlPublishOk = controlPortPublicationMatches(
           info.HostConfig.PortBindings,
@@ -394,6 +393,7 @@ app.post("/computers", async (c) => {
       return await createComputer();
     });
   } catch (error) {
+    if (error instanceof HomeAttachRefused) return c.json({ error: error.message }, 409);
     const message = error instanceof Error ? error.message : String(error);
     logRequestFailure(error);
     return c.json({ error: message }, 500);

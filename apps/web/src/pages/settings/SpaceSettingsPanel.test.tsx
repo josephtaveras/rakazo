@@ -1,7 +1,11 @@
 // @vitest-environment ctrl-dom
 
 import { i18n } from "@lingui/core";
-import type { SpaceStorageInspect, SpaceStorageReport } from "@rakazo/contracts";
+import type {
+  SpaceStorageInspect,
+  SpaceStoragePreferences,
+  SpaceStorageReport,
+} from "@rakazo/contracts";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred, flush } from "@rakazo/core/test-async";
 import type { ComponentProps, ReactNode } from "react";
@@ -20,8 +24,9 @@ vi.mock("@rakazo/ui-web", () => {
       <label htmlFor={htmlFor}>{children}</label>
     ),
     cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
-    toast: { error: toastError },
+    toast: { error: toastError, success: vi.fn() },
     Field: Box,
+    FormActions: Box,
     FieldLabel: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
     Dialog: Box,
     DialogContent: Box,
@@ -62,6 +67,17 @@ const client = vi.hoisted(() => ({
     ),
     inspectStorage: vi.fn(
       async (_input: SpaceStorageInspect): Promise<SpaceStorageReport | null> => null,
+    ),
+    storagePreferences: vi.fn(
+      async (): Promise<SpaceStoragePreferences> => ({
+        retentionDays: 14,
+        warningMiB: null,
+        revision: null,
+      }),
+    ),
+    saveStoragePreferences: vi.fn(async (input: SpaceStoragePreferences) => input),
+    storageHistory: vi.fn(
+      async (): Promise<Array<SpaceStoragePreferences & { changedAt: string }>> => [],
     ),
   },
   browserSync: {
@@ -144,6 +160,7 @@ beforeEach(() => {
   i18n.loadAndActivate({ locale: "en", messages: {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   client.spaceSettings.inspectStorage.mockClear();
+  client.spaceSettings.saveStoragePreferences.mockClear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -183,31 +200,93 @@ describe("SpaceSettingsPanel", () => {
     await act(flush);
     expect(container.textContent).toContain("Scout");
     expect(client.spaceSettings.inspectStorage).not.toHaveBeenCalled();
-    await type("64", '[id$="-threshold"]');
     await click("Measure saved caches");
     await act(flush);
     expect(client.spaceSettings.inspectStorage).toHaveBeenLastCalledWith({
       botId: "bot-a",
       mode: "inventory",
-      retentionDays: 14,
-      warningMiB: 64,
+      preferencesRevision: null,
     });
     expect(container.textContent).toContain("Saved cache usage reached your warning threshold.");
-    await type("30", '[id$="-retention"]');
     await click("Preview retention");
     await act(flush);
     expect(client.spaceSettings.inspectStorage).toHaveBeenLastCalledWith({
       botId: "bot-a",
       mode: "preview",
-      retentionDays: 30,
+      preferencesRevision: null,
     });
     expect(container.textContent).toContain("Eligible under this retention period");
     expect(container.textContent).not.toContain("reached your warning threshold");
   });
 
+  it("saves cache review preferences explicitly and uses the saved revision", async () => {
+    const saved = {
+      retentionDays: 30,
+      warningMiB: 64,
+      revision: "29c5394b-143b-4728-bfd1-dd6e72510d19",
+    };
+    client.spaceSettings.storageTargets.mockResolvedValueOnce({
+      bots: [{ id: "bot-a", name: "Scout" }],
+    });
+    client.spaceSettings.saveStoragePreferences.mockImplementationOnce(async () => {
+      client.spaceSettings.storagePreferences.mockResolvedValueOnce(saved);
+      return saved;
+    });
+    client.spaceSettings.storageHistory.mockResolvedValueOnce([
+      { ...saved, changedAt: "2027-01-01T00:00:00Z" },
+    ]);
+    await render({});
+    await click("Review browser caches");
+    await act(flush);
+    await click("Edit preferences");
+    await type("30", '[id$="-retention"]');
+    await type("64", '[id$="-threshold"]');
+    expect(client.spaceSettings.saveStoragePreferences).not.toHaveBeenCalled();
+    await click("Save preferences");
+    await act(flush);
+    expect(client.spaceSettings.saveStoragePreferences).toHaveBeenCalledExactlyOnceWith({
+      retentionDays: 30,
+      warningMiB: 64,
+      revision: null,
+    });
+    expect(container.querySelector('[id$="-retention"]')).toBeNull();
+    await click("Preview retention");
+    expect(client.spaceSettings.inspectStorage).toHaveBeenLastCalledWith({
+      botId: "bot-a",
+      mode: "preview",
+      preferencesRevision: saved.revision,
+    });
+    await click("Change history");
+    await act(flush);
+    expect(container.textContent).toContain("30 days");
+    expect(container.textContent).toContain("Warn at 64 MiB allocated");
+    expect(container.textContent).not.toContain(saved.revision);
+  });
+
   it("keeps storage review out of Settings for a non-owner", async () => {
     await render({ space: { id: "space-a", name: "Support", canRename: false, canDelete: false } });
     expect(button("Review browser caches")).toBeUndefined();
+  });
+
+  it("refuses to save a draft based on preferences changed in another client", async () => {
+    await render({});
+    await click("Review browser caches");
+    await act(flush);
+    await click("Edit preferences");
+    await type("30", '[id$="-retention"]');
+    const { queryKey } = spaceQueries(
+      null,
+      "space-a",
+    ).spaceSettings.storagePreferences.queryOptions();
+    client.spaceSettings.storagePreferences.mockResolvedValueOnce({
+      retentionDays: 60,
+      warningMiB: null,
+      revision: "18b50d4d-5f15-4bfd-88ee-3592ffb0c75d",
+    });
+    await act(() => root.queryClient.refetchQueries({ queryKey }));
+    await act(flush);
+    expect(button("Save preferences")?.disabled).toBe(true);
+    expect(client.spaceSettings.saveStoragePreferences).not.toHaveBeenCalled();
   });
 
   it.each([

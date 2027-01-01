@@ -1005,6 +1005,12 @@ describeAuthorization("API authorization and resource isolation", () => {
       ["autoReview/set"],
       ["spaceSettings/storageTargets"],
       ["spaceSettings/inspectStorage", { botId: "missing-bot", mode: "inventory" }],
+      ["spaceSettings/storagePreferences"],
+      [
+        "spaceSettings/saveStoragePreferences",
+        { retentionDays: 7, warningMiB: null, revision: null },
+      ],
+      ["spaceSettings/storageHistory"],
       ["spaceSettings/browser"],
       ["spaceSettings/setBrowser"],
       ["spaceSettings/overrides"],

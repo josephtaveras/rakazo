@@ -37,6 +37,8 @@ import {
   mkdirInDirectory,
   renameIntoDirectory,
 } from "./file-handle-path.js";
+import { homeRevisionPath, previousHomePath } from "./home-paths.js";
+import { queueHomeWrite, withLocalHomeWriter } from "./home-review-lock.js";
 import {
   isTaggedCacheDirectory,
   shouldSkipPortableWorkspaceFile,
@@ -81,7 +83,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     await this.recoverInterruptedCommit(botId);
     await mkdir(dest, { recursive: true });
     const src = this.botDir(botId);
-    await mkdir(src, { recursive: true });
+    await this.withLocalWrite(botId, () => mkdir(src, { recursive: true }));
     await copyDir(src, dest);
     return "working";
   }
@@ -115,7 +117,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     const dest = this.botDir(botId);
     const parent = path.dirname(dest);
     const staging = path.join(parent, `.${botId}.staging-${randomUUID()}`);
-    const previous = `${dest}.previous`;
+    const previous = previousHomePath(dest);
     await mkdir(parent, { recursive: true });
     await mkdir(staging, { recursive: true });
     const stopHeartbeat = keepFresh(staging);
@@ -404,7 +406,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   protected async removeCopy(botId: string) {
     const dir = this.botDir(botId);
     // The previous copy first, or a read in between would restore it as the home.
-    await removeTree(`${dir}.previous`);
+    await removeTree(previousHomePath(dir));
     await removeTree(dir);
     await this.clearCacheMarkers(botId);
   }
@@ -415,10 +417,10 @@ export class LocalAgentHomeStore implements AgentHomeStore {
     const detached = keepRejected
       ? await rejectedHomePath(path.dirname(home), botId)
       : path.join(path.dirname(home), `.staging-${randomUUID()}`);
-    const previous = `${detached}.previous`;
+    const previous = previousHomePath(detached);
     // Move the backup first so recovery cannot resurrect it after the current copy goes.
     if (!(await pathExists(home)) || signal?.aborted) return;
-    const hadPrevious = await moveIfPresent(`${home}.previous`, previous);
+    const hadPrevious = await moveIfPresent(previousHomePath(home), previous);
     if (signal?.aborted || !(await moveIfPresent(home, detached))) return;
     await this.clearCacheMarkers(botId);
     return async () => {
@@ -464,9 +466,8 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   }
 
   protected async writeRevision(botId: string, revision = newRevision(), preserveUsage = false) {
-    const directory = path.join(this.root, "home-revisions");
-    await mkdir(directory, { recursive: true });
     const file = this.revisionFile(botId);
+    await mkdir(path.dirname(file), { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, revision, "utf8");
@@ -495,7 +496,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
   }
 
   private revisionFile(botId: string) {
-    return path.join(this.root, "home-revisions", `${path.basename(this.botDir(botId))}.txt`);
+    return homeRevisionPath(this.botDir(botId));
   }
 
   /** Bound the local lifetime of rejected imports and unpublished checkpoints. */
@@ -531,31 +532,26 @@ export class LocalAgentHomeStore implements AgentHomeStore {
 
   protected async recoverInterruptedCommit(botId: string) {
     const dest = this.botDir(botId);
-    const previous = `${dest}.previous`;
-    if (!(await pathExists(dest)) && (await pathExists(previous))) await rename(previous, dest);
+    const previous = previousHomePath(dest);
+    if (!(await pathExists(dest)) && (await pathExists(previous))) {
+      await this.withLocalWrite(botId, async () => {
+        if (!(await pathExists(dest)) && (await pathExists(previous))) await rename(previous, dest);
+      });
+    }
   }
 
   isWriting(botId: string) {
     return this.botWrites.has(botId);
   }
 
-  protected async withBotWrite<T>(botId: string, work: () => Promise<T>): Promise<T> {
-    const previous = this.botWrites.get(botId) ?? Promise.resolve();
-    let release: () => void = () => undefined;
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    // Keep the chain alive even when a prior write rejects, so later writers are not stuck
-    // behind a permanently rejected predecessor.
-    const queued = previous.catch(() => undefined).then(() => current);
-    this.botWrites.set(botId, queued);
-    await previous.catch(() => undefined);
-    try {
-      return await work();
-    } finally {
-      release();
-      if (this.botWrites.get(botId) === queued) this.botWrites.delete(botId);
-    }
+  private withLocalWrite<T>(botId: string, work: () => Promise<T>) {
+    return this.describe().id === "local-fs"
+      ? withLocalHomeWriter(this.botDir(botId), work)
+      : work();
+  }
+
+  protected withBotWrite<T>(botId: string, work: () => Promise<T>): Promise<T> {
+    return queueHomeWrite(this.botWrites, botId, () => this.withLocalWrite(botId, work));
   }
 
   async waitForBotWrite(botId: string) {

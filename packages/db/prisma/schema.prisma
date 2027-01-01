@@ -1143,6 +1143,7 @@ model SpaceMember {
   aiDataDecisions AiDataDecision[]
   modelRoleChoices SpaceModelRoleChoice[]
   settingOverrides SpaceSettingOverride[]
+  browserCachePreference SpaceBrowserCachePreference?
   threadReads      ThreadRead[]
   botMembers       BotMember[]
 
@@ -3830,6 +3831,36 @@ model SpaceSettingOverride {
 
   @@id([spaceId, userId, setting])
   @@map("space_setting_overrides")
+}
+
+/// Review preferences owned by one member of one Space. They never authorize deletion.
+model SpaceBrowserCachePreference {
+  spaceId       String
+  userId        String
+  member        SpaceMember                   @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
+  revision      String                        @db.Uuid
+  generation    BigInt
+  retentionDays Int
+  warningMiB    Int?
+  history       SpaceBrowserCacheHistory[]
+
+  @@id([spaceId, userId])
+  @@map("space_browser_cache_preferences")
+}
+
+model SpaceBrowserCacheHistory {
+  spaceId       String
+  userId        String
+  preference    SpaceBrowserCachePreference @relation(fields: [spaceId, userId], references: [spaceId, userId], onDelete: Cascade)
+  slot          Int
+  generation    BigInt
+  revision      String                      @db.Uuid
+  retentionDays Int
+  warningMiB    Int?
+  changedAt     DateTime                    @default(now())
+
+  @@id([spaceId, userId, slot])
+  @@map("space_browser_cache_history")
 }
 
 /// The member's account-wide models per purpose; position 0 runs, the rest take over in order.

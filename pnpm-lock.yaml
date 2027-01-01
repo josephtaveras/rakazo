@@ -1462,6 +1462,9 @@ importers:
       json5:
         specifier: 2.2.3
         version: 2.2.3
+      koffi:
+        specifier: 3.5.0
+        version: 3.5.0
       linkify-it:
         specifier: 5.0.2
         version: 5.0.2

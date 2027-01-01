@@ -15,6 +15,8 @@ import {
   accountPreferencesChangesScope,
   addSpaceMember,
   assertSpaceNotPaused,
+  browserCacheHistory,
+  browserCachePreferences,
   cancelSpaceInvites,
   computerScopeKey,
   createExternalConversationRepos,
@@ -39,6 +41,7 @@ import {
   runAsTenant,
   SPACE_DELETION_CLAIM_TIMEOUT_MS,
   SpaceNotFoundError,
+  saveBrowserCachePreferences,
   saveSpacePolicy,
   setSpaceEnrollment,
   setSpaceSettingOverride,
@@ -122,15 +125,48 @@ export function spacesRoutes(ctx: RouterContext) {
       ),
       inspectStorage: authed.spaceSettings.inspectStorage.handler(
         async ({ context: { actor, signal }, input }) => {
-          await requireSpaceOwner(deps.prisma, actor);
+          const { preferencesRevision } = input;
+          if (!localStorage || preferencesRevision === undefined) {
+            await requireSpaceOwner(deps.prisma, actor);
+          }
           if (!localStorage) return null;
-          return inspectOwnedBrowserStorage(
+          const preferences =
+            preferencesRevision === undefined
+              ? null
+              : await browserCachePreferences(deps.prisma, actor, preferencesRevision);
+          const report = await inspectOwnedBrowserStorage(
             localStorage,
             deps.prisma,
             { ...actor, signal: deadlineSignal(15_000, signal) },
-            input,
+            preferences
+              ? {
+                  ...input,
+                  retentionDays: preferences.retentionDays,
+                  warningMiB: preferences.warningMiB ?? undefined,
+                }
+              : input,
           );
+          if (preferences) await browserCachePreferences(deps.prisma, actor, preferencesRevision);
+          return report;
         },
+      ),
+      storagePreferences: authed.spaceSettings.storagePreferences.handler(
+        ({ context: { actor } }) => browserCachePreferences(deps.prisma, actor),
+      ),
+      saveStoragePreferences: authed.spaceSettings.saveStoragePreferences.handler(
+        async ({ context: { actor }, input }) => {
+          const saved = await saveBrowserCachePreferences(deps.prisma, actor, input);
+          if (saved.revision !== input.revision) {
+            await deps.events.publishSpaceChange?.(
+              accountPreferencesChangesScope(actor.userId),
+              "preferences",
+            );
+          }
+          return saved;
+        },
+      ),
+      storageHistory: authed.spaceSettings.storageHistory.handler(({ context: { actor } }) =>
+        browserCacheHistory(deps.prisma, actor),
       ),
       browser: authed.spaceSettings.browser.handler(async ({ context: { actor } }) => {
         if (!(await isSpaceOwner(deps.prisma, actor))) return null;

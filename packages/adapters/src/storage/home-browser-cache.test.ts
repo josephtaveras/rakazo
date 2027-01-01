@@ -15,7 +15,7 @@ import path from "node:path";
 import { browserProfilePathForScreen } from "@rakazo/core/node/desktop-runtime";
 import type { Prisma } from "@rakazo/db";
 import { computerHomeKey } from "@rakazo/db";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, onTestFinished, it as test, vi } from "vitest";
 import { LocalAgentHomeStore } from "./home.js";
 import type { BrowserCacheScope, BrowserCacheScopeDb } from "./home-browser-cache.js";
 import {
@@ -28,20 +28,24 @@ const now = new Date("2026-12-31T00:00:00Z");
 const cutoff = new Date("2026-12-17T00:00:00Z");
 const recent = new Date(cutoff.getTime() + 1000);
 const owner = { spaceId: "space", userId: "owner" };
+const it = test.skipIf(process.platform !== "darwin" && process.platform !== "linux");
 
-async function fixture() {
+async function fixture(initializeLock = true) {
   const root = await mkdtemp(path.join(tmpdir(), "rakazo-browser-cache-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const store = new LocalAgentHomeStore(root);
   const homeKey = computerHomeKey({ mode: "team", ...owner });
   const scope = {
-    membership: { ...owner, role: "owner" },
-    bot: { ...owner, id: "bot", archivedAt: null, computerId: "computer" },
+    membership: { ...owner, id: "membership", role: "owner" },
+    bot: { ...owner, id: "bot", archivedAt: null, computerId: "computer", updatedAt: cutoff },
     computer: {
       ...owner,
       id: "computer",
       scope: "team",
       homeKey,
+      kind: "local-vm",
+      homeRevision: "saved",
+      screenGeneration: 1,
       state: "suspended",
       updatedAt: cutoff,
       runningSince: null,
@@ -63,6 +67,7 @@ async function fixture() {
   );
   const defaults = path.join(profile, "Default");
   const cache = path.join(defaults, "Cache");
+  if (initializeLock) await store.withRevisionWrite(homeKey, async () => {});
   await mkdir(cache, { recursive: true });
   const actor = { ...owner, signal: new AbortController().signal };
   function preview(
@@ -73,6 +78,25 @@ async function fixture() {
   }
   return { root, home, profile, defaults, cache, actor, scope, preview, store };
 }
+
+test("keeps an uncoordinated legacy home protected without creating lock metadata", async () => {
+  const { root, cache, preview } = await fixture(false);
+  await writeFile(path.join(cache, "fixture"), "legacy data");
+  expect((await preview()).entries.map(({ reason }) => reason)).toEqual(
+    Array(3).fill("unsupported_scope"),
+  );
+  await expect(lstat(path.join(root, "home-locks"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test.skipIf(process.platform === "darwin" || process.platform === "linux")(
+  "preserves store writes when kernel review locks are unsupported",
+  async () => {
+    const { root, scope, store, preview } = await fixture(false);
+    await expect(store.revise(scope.computer.homeKey)).resolves.toEqual(expect.any(String));
+    expect((await preview()).entries[0]?.reason).toBe("unsupported_scope");
+    await expect(lstat(path.join(root, "home-locks"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
 it("previews exactly the known cache at the retention boundary and counts internal hard links once", async () => {
   const { cache, defaults, preview } = await fixture();
@@ -162,7 +186,7 @@ it("protects saved cache inventory before resolving a path for an attached provi
 });
 
 it.each([
-  ["member", { membership: { ...owner, role: "member" } }, "owner_required"],
+  ["member", { membership: { role: "member" } }, "owner_required"],
   ["other space", { bot: { spaceId: "other" } }, "owner_required"],
   ["other user", { computer: { userId: "other" } }, "owner_required"],
   ["unlinked bot", { bot: { computerId: "other" } }, "unsupported_scope"],
@@ -175,7 +199,7 @@ it.each([
 ] as const)("protects a %s scope", async (_name, overrides, reason) => {
   const { scope, preview } = await fixture();
   const result = await preview({ optedIn: true }, async () => ({
-    membership: "membership" in overrides ? overrides.membership : scope.membership,
+    membership: { ...scope.membership, ...("membership" in overrides && overrides.membership) },
     bot: { ...scope.bot, ...("bot" in overrides && overrides.bot) },
     computer: { ...scope.computer, ...("computer" in overrides && overrides.computer) },
   }));
@@ -285,10 +309,13 @@ it.each([
   ["new Chromium lock", "activity_unconfirmed"],
   ["changed candidate file", "unsafe_path"],
   ["moved profile directory", "unsafe_path"],
+  ["interrupted home replacement", "activity_unconfirmed"],
+  ["new home revision marker", "activity_unconfirmed"],
+  ["replaced lock anchor", "activity_unconfirmed"],
 ] as const)(
   "protects old candidates after the last scope read observes a %s",
   async (change, reason) => {
-    const { cache, defaults, profile, scope, preview } = await fixture();
+    const { root, home, cache, defaults, profile, scope, store, preview } = await fixture();
     const file = path.join(cache, "fixture");
     await writeFile(file, "old data");
     await Promise.all([file, cache].map((entry) => utimes(entry, cutoff, cutoff)));
@@ -302,9 +329,17 @@ it.each([
         } else if (change === "changed candidate file") {
           await writeFile(file, "replacement data");
           await utimes(file, cutoff, cutoff);
-        } else {
+        } else if (change === "moved profile directory") {
           await rename(defaults, path.join(profile, "moved"));
           await mkdir(defaults);
+        } else if (change === "interrupted home replacement") {
+          await mkdir(`${home}.previous`);
+        } else if (change === "replaced lock anchor") {
+          const anchor = path.join(root, "home-locks", scope.computer.homeKey);
+          await rename(anchor, path.join(root, "old-anchor"));
+          await store.withRevisionWrite(scope.computer.homeKey, async () => {});
+        } else {
+          await new LocalAgentHomeStore(root).revise(scope.computer.homeKey);
         }
       }
       return scope;
@@ -318,6 +353,66 @@ it.each([
     });
   },
 );
+
+it("does not recover an interrupted save while reviewing a local home", async () => {
+  const { home, preview } = await fixture();
+  const previous = `${home}.previous`;
+  await rename(home, previous);
+  const result = await preview();
+  expect(result.entries[0]?.reason).toBe("activity_unconfirmed");
+  await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await lstat(previous)).isDirectory()).toBe(true);
+});
+
+it.each([
+  ["home revision", { computer: { homeRevision: "new" } }],
+  ["screen generation", { computer: { screenGeneration: 2 } }],
+  ["bot reassignment stamp", { bot: { updatedAt: recent } }],
+  ["membership replacement", { membership: { id: "replacement" } }],
+] as const)("discards all measurements when the %s changes", async (_change, updates) => {
+  const { cache, scope, preview } = await fixture();
+  const file = path.join(cache, "fixture");
+  await writeFile(file, "old data");
+  await Promise.all([file, cache].map((entry) => utimes(entry, cutoff, cutoff)));
+  const updated = {
+    membership: { ...scope.membership, ...("membership" in updates && updates.membership) },
+    bot: { ...scope.bot, ...("bot" in updates && updates.bot) },
+    computer: { ...scope.computer, ...("computer" in updates && updates.computer) },
+  };
+  let reads = 0;
+  const result = await preview({ optedIn: true }, async () => (++reads === 1 ? scope : updated));
+  expect(result.entries.map(({ reason }) => reason)).toEqual(Array(3).fill("activity_unconfirmed"));
+});
+
+it("does not return measured evidence after ownership is revoked or the review is aborted", async () => {
+  const { actor, store, scope, cache } = await fixture();
+  const file = path.join(cache, "fixture");
+  await writeFile(file, "old data");
+  await Promise.all([file, cache].map((entry) => utimes(entry, cutoff, cutoff)));
+  let reads = 0;
+  const revoked = await previewBrowserCaches(
+    store,
+    actor,
+    async () => (++reads === 1 ? scope : null),
+    { now, inventoryOnly: true },
+  );
+  expect(revoked.entries.map(({ reason }) => reason)).toEqual(Array(3).fill("owner_required"));
+
+  const controller = new AbortController();
+  const cancelled = new Error("fixture cancelled");
+  reads = 0;
+  await expect(
+    previewBrowserCaches(
+      store,
+      { ...actor, signal: controller.signal },
+      async () => {
+        if (++reads === 2) controller.abort(cancelled);
+        return scope;
+      },
+      { now, inventoryOnly: true },
+    ),
+  ).rejects.toBe(cancelled);
+});
 
 it("previews an owned bot through the server reader and protects an unexpired execution lease", async () => {
   const { cache, actor, scope, store } = await fixture();
