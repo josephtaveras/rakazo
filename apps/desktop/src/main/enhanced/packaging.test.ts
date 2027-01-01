@@ -54,10 +54,26 @@ test("Enhanced builds an independent entry without stock startup, protocols or u
   expect(entry).not.toMatch(
     /setAsDefaultProtocolClient|electron-updater|launchDockerApp|resolveContainerRuntime|page-app\.js/,
   );
-  expect(entry.indexOf('setPath("sessionData"')).toBeGreaterThan(0);
-  expect(entry.indexOf('setPath("sessionData"')).toBeLessThan(
-    entry.indexOf("await app.whenReady()"),
+  const endpointRead = entry.search(/await readEnhancedEndpoint\d*\(/);
+  for (const name of ["userData", "sessionData", "crashDumps"]) {
+    const pathSelection = entry.indexOf(`setPath("${name}"`);
+    expect(pathSelection).toBeGreaterThan(0);
+    expect(pathSelection).toBeLessThan(endpointRead);
+  }
+  // Electron waits for its ESM entry to finish evaluating before emitting ready.
+  const hasTopLevelAwait = execFileSync(
+    process.execPath,
+    [
+      "--experimental-vm-modules",
+      "--input-type=module",
+      "-e",
+      `import { readFileSync } from "node:fs";
+       import { SourceTextModule } from "node:vm";
+       console.log(new SourceTextModule(readFileSync(0, "utf8")).hasTopLevelAwait());`,
+    ],
+    { input: entry, encoding: "utf8", timeout: 10_000 },
   );
+  expect(hasTopLevelAwait.trim()).toBe("false");
 });
 
 test.skipIf(process.platform !== "darwin")(

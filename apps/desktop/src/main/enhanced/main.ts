@@ -80,9 +80,8 @@ async function openEnhanced() {
 }
 
 app.on("window-all-closed", () => app.quit());
-try {
-  await openEnhanced();
-} catch {
+// Complete entry evaluation so Electron can emit ready.
+void openEnhanced().catch(() => {
   dialog.showErrorBox(ENHANCED_NAME, "Start the matching private backend and reopen the app.");
   app.quit();
-}
+});
