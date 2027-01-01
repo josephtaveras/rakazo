@@ -28,21 +28,44 @@ import { serverBuildOptions } from "./build-server.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const store = path.join(repo, "node_modules", ".pnpm");
-const [outArg, downloadBase] = process.argv.slice(2);
-if (!outArg) throw new Error("Usage: build-server-bundle.mjs <out-dir> [download-base-url]");
+const [outArg, option] = process.argv.slice(2);
+if (!outArg)
+  throw new Error("Usage: build-server-bundle.mjs <out-dir> [download-base-url|--enhanced]");
 const outDir = path.resolve(outArg);
+const enhanced = option === "--enhanced";
+const downloadBase = enhanced ? undefined : option;
+const git = (...args) =>
+  execFileSync("git", ["--no-optional-locks", ...args], {
+    cwd: repo,
+    encoding: "utf8",
+  }).trim();
+// A dirty tree may compile for review but cannot produce a launchable Enhanced package.
+const enhancedRevision =
+  enhanced && !git("status", "--porcelain=v1") ? git("rev-parse", "HEAD") : "";
+if (enhanced && (process.platform !== "darwin" || process.arch !== "arm64"))
+  throw new Error("Rakazo Enhanced backend packages require an Apple silicon Mac.");
+if (enhanced) {
+  execFileSync("pnpm", ["--filter", "@rakazo/web", "build", "--emptyOutDir"], {
+    cwd: repo,
+    stdio: "inherit",
+  });
+}
 
-const ENTRYPOINTS = {
-  api: ["apps/api/src/index.ts", "apps/api/dist/index.js"],
-  worker: ["apps/worker/src/index.ts", "apps/worker/dist/index.js"],
-  web: ["apps/web/server/standalone-server.ts", "apps/web/dist-server/index.js"],
-  migrate: ["apps/api/src/cli/migrate-database.ts", "apps/api/dist/cli/migrate-database.js"],
-};
+const ENTRYPOINTS = enhanced
+  ? {
+      enhanced: ["scripts/enhanced-backend.mjs", "apps/api/dist/enhanced.js"],
+    }
+  : {
+      api: ["apps/api/src/index.ts", "apps/api/dist/index.js"],
+      worker: ["apps/worker/src/index.ts", "apps/worker/dist/index.js"],
+      web: ["apps/web/server/standalone-server.ts", "apps/web/dist-server/index.js"],
+      migrate: ["apps/api/src/cli/migrate-database.ts", "apps/api/dist/cli/migrate-database.js"],
+    };
 // Their production dependencies are what the bundled code may load at runtime, for example
 // mermaid and the Prisma CLI that applies migrations.
-const SERVER_WORKSPACES = ["apps/api", "apps/worker"];
+const SERVER_WORKSPACES = enhanced ? ["apps/api"] : ["apps/api", "apps/worker"];
 // Read from disk at runtime, outside any package: the computer image's page-browser scripts.
-const EXTRA_PATHS = ["infra/sandboxes/computer"];
+const EXTRA_PATHS = enhanced ? [] : ["infra/sandboxes/computer"];
 
 for (const required of ["apps/web/dist/index.html", "packages/db/src/generated"]) {
   if (!fs.existsSync(path.join(repo, required))) {
@@ -53,7 +76,7 @@ for (const required of ["apps/web/dist/index.html", "packages/db/src/generated"]
 const version = JSON.parse(
   fs.readFileSync(path.join(repo, "apps/desktop/package.json"), "utf8"),
 ).version;
-const name = `rakazo-server-${process.platform}-${process.arch}-${version}`;
+const name = `rakazo-${enhanced ? "enhanced-" : ""}server-${process.platform}-${process.arch}-${version}`;
 const work = fs.mkdtempSync(path.join(tmpdir(), "rakazo-server-bundle-"));
 const stage = path.join(work, "rakazo-server");
 const staged = (file) => path.join(stage, path.relative(repo, file));
@@ -158,8 +181,15 @@ const started = Date.now();
 fs.mkdirSync(stage, { recursive: true });
 for (const [source, output] of Object.values(ENTRYPOINTS)) {
   const outfile = path.join(repo, output);
+  const options = serverBuildOptions(path.join(repo, source), outfile);
   const result = await build({
-    ...serverBuildOptions(path.join(repo, source), outfile),
+    ...options,
+    ...(enhanced && {
+      define: {
+        ...options.define,
+        ENHANCED_SERVER_REVISION: JSON.stringify(enhancedRevision),
+      },
+    }),
     sourcemap: false,
     write: false,
     metafile: true,
@@ -185,7 +215,15 @@ const entrypoints = Object.fromEntries(
 );
 fs.writeFileSync(
   path.join(stage, "manifest.json"),
-  `${JSON.stringify({ version, entrypoints }, null, 2)}\n`,
+  `${JSON.stringify(
+    {
+      version,
+      entrypoints,
+      ...(enhanced && { edition: "enhanced", revision: enhancedRevision }),
+    },
+    null,
+    2,
+  )}\n`,
 );
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -198,6 +236,7 @@ const sha256 = createHash("sha256").update(fs.readFileSync(archive)).digest("hex
 const size = fs.statSync(archive).size;
 const descriptor = {
   url: downloadBase ? `${downloadBase.replace(/\/$/, "")}/${path.basename(archive)}` : null,
+  ...(enhanced && { revision: enhancedRevision }),
   sha256,
   size,
   version,

@@ -56,6 +56,9 @@ export async function createRunSandbox(
     remoteDiskHome?: RemoteDiskAgentHomeStore;
   },
 ): Promise<SandboxProvider> {
+  if (opts.enhancedLocal || process.env.RAKAZO_ENHANCED_LOCAL === "1") {
+    return createSandboxProvider(kind, { enhancedLocal: true });
+  }
   const base = await createBaseRunSandbox(kind, opts);
   // With the database at hand, Settings can send computers elsewhere: an admin's choice for
   // everyone, or an account's own provider.

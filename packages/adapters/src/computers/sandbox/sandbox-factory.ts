@@ -10,6 +10,10 @@ export async function createSandboxProvider(
   kind: string,
   opts: SandboxProviderOptions,
 ): Promise<SandboxProvider> {
+  if (opts.enhancedLocal || process.env.RAKAZO_ENHANCED_LOCAL === "1") {
+    if (kind !== "local-vm") throw new Error("Rakazo Enhanced requires the local-vm sandbox.");
+    return computerProviders["local-vm"].create({ enhancedLocal: true });
+  }
   if (kind === "") return new NoneSandboxProvider();
   if (!isKnownSandboxKind(kind)) {
     throw new Error(`Unknown SANDBOX_PROVIDER "${kind}". Use ${knownSandboxKinds.join(" | ")}.`);

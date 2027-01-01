@@ -65,6 +65,7 @@ import type { DeploymentVoice } from "./voice/deployment-config.js";
 import { deploymentVoiceFromEnv } from "./voice/deployment-config.js";
 
 export interface AppEnv extends MessagingEnvironmentValues {
+  enhancedLocal?: boolean;
   firstAccountSetup?: boolean;
   deploymentVoice?: DeploymentVoice;
   passwordAuth?: boolean;
@@ -236,6 +237,20 @@ export function withEnvOverrides(env: AppEnv, overrides: Partial<AppEnv>): AppEn
     ...env,
     ...overrides,
     sandboxOptions: { ...env.sandboxOptions, ...overrides.sandboxOptions },
+    ...(env.enhancedLocal && {
+      enhancedLocal: true,
+      sandboxProvider: "local-vm",
+      sandboxOptions: { enhancedLocal: true },
+      cloudAgentProvider: "none",
+      databaseUrl: env.databaseUrl,
+      realtimeDatabaseUrl: env.databaseUrl,
+      firstAccountSetup: false,
+      signupsEnabled: "false",
+      userDevicesEnabled: false,
+      computerSettingsEnabled: false,
+      browserSyncEnabled: false,
+      desktopStackToken: undefined,
+    }),
   };
 }
 
@@ -258,6 +273,9 @@ function userDeviceForwardOrigin(value: string | undefined): string | undefined 
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
+  const enhancedLocal = source.RAKAZO_ENHANCED_LOCAL === "1";
+  if (enhancedLocal && source.SANDBOX_PROVIDER !== "local-vm")
+    throw new Error("Rakazo Enhanced requires SANDBOX_PROVIDER=local-vm.");
   secretStoreOptionsFromEnv(source);
   // Fails closed: an invalid billing configuration stops the API before it charges anything.
   billingConfiguration(source);
@@ -390,6 +408,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   const deploymentModel = resolveDeploymentModel(source);
   let sandboxOptions: SandboxProviderOptions | undefined;
   return {
+    enhancedLocal,
     passwordAuth,
     breachedPasswordCheck: source.AUTH_BREACHED_PASSWORD_CHECK_ENABLED === "true",
     oidc,
@@ -474,7 +493,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     deploymentModelHostCredentials: deploymentModel.hostCredentials,
     // Read on first use, so a malformed computer setting stops only the services that build one.
     get sandboxOptions() {
-      sandboxOptions ??= sandboxProviderOptionsFromEnv(source);
+      sandboxOptions ??= enhancedLocal
+        ? { enhancedLocal: true }
+        : sandboxProviderOptionsFromEnv(source);
       return sandboxOptions;
     },
     composioApiKey: source.COMPOSIO_API_KEY,

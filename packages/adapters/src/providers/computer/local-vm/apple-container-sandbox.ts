@@ -51,8 +51,10 @@ const IMAGE_COMMAND = [
 ];
 const BOT_ID_LABEL = "rakazo.bot-id";
 const KIND = "local-vm";
+const ENHANCED_COMPUTERS_DISABLED = "Managed computers are disabled in Rakazo Enhanced.";
 
 export interface AppleContainerSandboxOptions {
+  executionDisabled?: boolean;
   /** The `container` CLI. The desktop app points this at its bundled copy. */
   cli?: string;
   computerImage?: string;
@@ -114,8 +116,7 @@ table inet rakazo {
  * reach the screen gateway on the VM's address, as with Incus.
  */
 export class AppleContainerSandboxProvider extends ImageComputerSandbox {
-  private readonly cli: string;
-  private readonly computerImage: string;
+  private readonly runtime?: { cli: string; image: string };
   private readonly cpus: string;
   private readonly memory: string;
   private readonly readyTimeoutMs: number;
@@ -125,12 +126,37 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
 
   constructor(options: AppleContainerSandboxOptions = {}) {
     super(KIND, "VM");
-    this.cli = options.cli?.trim() || "container";
-    this.computerImage = options.computerImage?.trim() || DEFAULT_COMPUTER_IMAGE;
+    if (!options.executionDisabled) {
+      this.runtime = {
+        cli: options.cli?.trim() || "container",
+        image: options.computerImage?.trim() || DEFAULT_COMPUTER_IMAGE,
+      };
+    }
     this.cpus = options.cpus?.trim() || DEFAULT_CPUS;
     this.memory = options.memory?.trim() || DEFAULT_MEMORY;
     this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     this.host = options.host ?? { memoryBytes: totalmem() };
+  }
+
+  private requireRuntime() {
+    if (!this.runtime) throw new SandboxUnavailableError(undefined, ENHANCED_COMPUTERS_DISABLED);
+    return this.runtime;
+  }
+
+  override describe() {
+    const descriptor = super.describe();
+    if (this.runtime) return descriptor;
+    return {
+      ...descriptor,
+      capabilities: {
+        graphical: false,
+        pty: false,
+        snapshots: false,
+        takeover: false,
+        persistentHome: false,
+        multiScreen: false,
+      },
+    };
   }
 
   async provision(
@@ -143,6 +169,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
     },
     context: AdapterContext,
   ): Promise<ComputerRef> {
+    this.requireRuntime();
     const { signal } = context;
     signal.throwIfAborted();
     let replaced: string | undefined;
@@ -245,7 +272,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
       ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
       "--entrypoint",
       "setpriv",
-      this.computerImage,
+      this.requireRuntime().image,
       "--no-new-privs",
       "--",
       ...IMAGE_COMMAND,
@@ -253,6 +280,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
   }
 
   async isRunning(computer: ComputerRef, context: AdapterContext): Promise<boolean> {
+    if (!this.runtime) return false;
     if (computer.kind !== KIND) return false;
     const name = containerName(computer);
     const record = await this.inspect(name, context.signal);
@@ -268,6 +296,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
   }
 
   async isStopped(computer: ComputerRef, context: AdapterContext): Promise<boolean> {
+    if (!this.runtime) return false;
     if (computer.kind !== KIND) return false;
     const record = await this.inspect(containerName(computer), context.signal);
     return record?.status?.state === "stopped" && waitsForFirewall(record);
@@ -427,6 +456,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
   }
 
   protected async relayBindHost() {
+    this.requireRuntime();
     return "0.0.0.0";
   }
 
@@ -450,7 +480,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
     }: { timeoutMs?: number; allowFailure?: boolean; input?: string } = {},
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.cli, args, {
+      const child = spawn(this.requireRuntime().cli, args, {
         signal: deadlineSignal(timeoutMs, signal),
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -479,7 +509,7 @@ export class AppleContainerSandboxProvider extends ImageComputerSandbox {
     tty = false,
   ): AsyncIterable<RawExecEvent> {
     const child = spawn(
-      this.cli,
+      this.requireRuntime().cli,
       [
         "exec",
         "--interactive",

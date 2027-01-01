@@ -505,6 +505,11 @@ describe("restoreBotUnderComputerQuota", () => {
 });
 
 describe("newComputerKind", () => {
+  it("keeps Enhanced on Apple Container even when host or provider settings point elsewhere", () => {
+    expect(newComputerKind("docker", "this-mac", true)).toBe("local-vm");
+    expect(newComputerKind("e2b", null, true)).toBe("local-vm");
+  });
+
   it("puts a new bot on the host machine only once this Mac was chosen", () => {
     expect(newComputerKind("local-vm", "this-mac")).toBe("desktop");
     expect(newComputerKind("local-vm", "docker")).toBe("local-vm");

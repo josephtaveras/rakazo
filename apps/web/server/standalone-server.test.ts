@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
+import {
+  DESKTOP_STACK_CHALLENGE_HEADER,
+  DESKTOP_STACK_PROOF_HEADER,
+  provesStackIdentity,
+} from "@rakazo/core/node/desktop-stack-identity";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWebServer, isEntrypoint } from "./standalone-server.js";
 
@@ -71,6 +76,50 @@ function get(port: number, pathname: string, headers: http.OutgoingHttpHeaders =
     },
   );
 }
+
+it("serves embedded assets, realtime RPC and authenticated stack proof on one listener", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "rakazo-embedded-web-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "dist", "assets"), { recursive: true });
+  await writeFile(path.join(root, "dist", "index.html"), "<!doctype html><title>Enhanced</title>");
+  await writeFile(path.join(root, "dist", "assets", "app.js"), "export {};");
+  const token = "a".repeat(64);
+  const imageTag = `${"b".repeat(40)}.${"c".repeat(64)}`;
+  const challenge = "d".repeat(64);
+  const port = await listen(
+    createWebServer(
+      root,
+      {
+        RAKAZO_HOST: "127.0.0.1",
+        RAKAZO_DESKTOP_STACK_TOKEN: token,
+        RAKAZO_IMAGE_TAG: imageTag,
+        SCREEN_PROXY_SECRET: "test-screen-proxy-secret-0123456789abcdef",
+      },
+      {
+        server: (listener) => http.createServer(listener),
+        api: (request, response) => {
+          expect(request.url).toBe("/rpc/notifications/subscribe");
+          response.writeHead(200, { "content-type": "text/event-stream" }).end("data: fixture\n\n");
+        },
+      },
+    ),
+  );
+  expect((await get(port, "/")).body).toContain("<title>Enhanced</title>");
+  expect((await get(port, "/assets/app.js")).body).toBe("export {};");
+  expect((await get(port, "/rpc/notifications/subscribe")).body).toBe("data: fixture\n\n");
+  const proof = await get(port, "/.well-known/rakazo-desktop-stack", {
+    [DESKTOP_STACK_CHALLENGE_HEADER]: challenge,
+  });
+  expect(proof.status).toBe(200);
+  expect(JSON.parse(proof.body)).toMatchObject({ imageTag });
+  expect(
+    provesStackIdentity(proof.headers[DESKTOP_STACK_PROOF_HEADER], token, {
+      host: `127.0.0.1:${port}`,
+      imageTag,
+      challenge,
+    }),
+  ).toBe(true);
+});
 
 function upgrade(port: number, host: string, pathname = USER_DEVICE_CONNECT_PATH) {
   return new Promise<number | undefined>((resolve, reject) => {

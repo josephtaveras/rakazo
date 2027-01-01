@@ -466,6 +466,11 @@
       "development": "./src/node/local-home-lock.ts",
       "default": "./src/node/local-home-lock.ts"
     },
+    "./node/enhanced-local": {
+      "types": "./src/node/enhanced-local.ts",
+      "development": "./src/node/enhanced-local.ts",
+      "default": "./src/node/enhanced-local.ts"
+    },
     "./node/desktop-stack-identity": {
       "types": "./src/node/desktop-stack-identity.ts",
       "development": "./src/node/desktop-stack-identity.ts",

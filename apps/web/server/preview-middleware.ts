@@ -585,6 +585,7 @@ export function attachPreviewMiddleware(
   server: WebServerHost,
   settings: WebServerSettings,
   site: { root: string; outDir: string; assetsDir: string; assetsUrl: string },
+  screenProxyEnabled = true,
 ): () => void {
   const { middlewares } = server;
   middlewares.use((req, res, next) => {
@@ -625,7 +626,7 @@ export function attachPreviewMiddleware(
       setTimeout(next, delayMs);
     });
   }
-  attachNovncProxy(server, settings);
+  if (screenProxyEnabled) attachNovncProxy(server, settings);
   return () => {
     const { instanceTheme, publicOrigin } = settings;
     if (!instanceTheme && !publicOrigin) return;

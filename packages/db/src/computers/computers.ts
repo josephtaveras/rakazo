@@ -265,7 +265,12 @@ export function resolveDefaultComputerMode(
  * A new bot's computer runs on the host machine once someone chose "this Mac". Only the local
  * route saves that choice, and the API clears it under a provider that cannot offer it.
  */
-export function newComputerKind(envKind: string, computerHost: string | null | undefined) {
+export function newComputerKind(
+  envKind: string,
+  computerHost: string | null | undefined,
+  enhancedLocal = process.env.RAKAZO_ENHANCED_LOCAL === "1",
+) {
+  if (enhancedLocal) return "local-vm";
   return computerHost === "this-mac" ? "desktop" : envKind;
 }
 

@@ -8,8 +8,14 @@ import {
 } from "@rakazo/core/node/shutdown-signals";
 
 exitOnShutdownSignalsDuringStartup();
+if (process.env.RAKAZO_ENHANCED_LOCAL === "1")
+  throw new Error("Use the dedicated Rakazo Enhanced backend entrypoint.");
 loadRootEnv();
+if (process.env.RAKAZO_ENHANCED_LOCAL === "1")
+  throw new Error("Use the dedicated Rakazo Enhanced backend entrypoint.");
 await unwrapEnvFromKeyManager();
+if (process.env.RAKAZO_ENHANCED_LOCAL === "1")
+  throw new Error("Use the dedicated Rakazo Enhanced backend entrypoint.");
 
 import { serve } from "@hono/node-server";
 import { bestEffort, SERVICE_NAMES } from "@rakazo/logging";

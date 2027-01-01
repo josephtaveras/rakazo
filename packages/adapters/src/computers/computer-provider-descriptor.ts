@@ -10,6 +10,7 @@ import type { KubernetesSandboxOptions } from "../providers/computer/kubernetes/
 export { linuxComputerBrowsers } from "@rakazo/core";
 
 export interface SandboxProviderOptions {
+  enhancedLocal?: boolean;
   hostComputerUrl?: string;
   hostComputerToken?: string;
   supervisorUrl?: string;
@@ -88,6 +89,7 @@ export interface SandboxProviderOptions {
 
 /** Options the process wires up itself rather than reading from a provider's settings. */
 type WiredOption =
+  | "enhancedLocal"
   | "hostComputerUrl"
   | "hostComputerToken"
   | "supervisorUrl"

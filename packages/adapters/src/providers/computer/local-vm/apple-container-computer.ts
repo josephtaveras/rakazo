@@ -26,6 +26,7 @@ export const appleContainerComputer: ComputerProviderDefinition = {
   async create(opts) {
     const { AppleContainerSandboxProvider } = await import("./apple-container-sandbox.js");
     return new AppleContainerSandboxProvider({
+      executionDisabled: opts.enhancedLocal,
       cli: opts.localVmCli,
       computerImage: opts.localVmComputerImage,
       cpus: opts.localVmCpus,

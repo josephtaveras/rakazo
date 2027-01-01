@@ -8,6 +8,7 @@ import { SandboxMemoryFullError, SandboxUnavailableError } from "@rakazo/adapter
 import { deferred } from "@rakazo/core/test-async";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { ExecComputer } from "../../../computers/sandbox/exec-computer.js";
+import { createRunSandbox } from "../../../computers/sandbox/host-aware-sandbox.js";
 import { isSandboxGoneError } from "../../../computers/sandbox/sandbox-errors.js";
 import {
   assertSandboxReadLimit,
@@ -46,6 +47,38 @@ async function collect(events: AsyncIterable<ProcessEvent>) {
 }
 
 describe("AppleContainerSandboxProvider", () => {
+  it("selects the real Apple provider without resolving or invoking any runtime in Enhanced", async () => {
+    const { calls } = fakeCli({ "foreign-vm": { botId: "bot-a" } });
+    const provider = await createRunSandbox("local-vm", {
+      enhancedLocal: true,
+      localVmCli: "/foreign/container",
+      localVmComputerImage: "foreign:edge",
+      hostComputerUrl: "https://example.invalid",
+    });
+    expect(provider).toBeInstanceOf(AppleContainerSandboxProvider);
+    expect(provider.describe()).toMatchObject({
+      id: "local-vm",
+      capabilities: { graphical: false, pty: false, takeover: false, snapshots: false },
+    });
+    expect(() =>
+      (provider as AppleContainerSandboxProvider).runArgs("foreign-vm", "bot-a"),
+    ).toThrow("Managed computers are disabled");
+    const existing = ref("foreign-vm");
+    await expect(
+      provider.provision({ botId: "bot-a", homePath: "/unused" }, context),
+    ).rejects.toThrow("Managed computers are disabled");
+    await expect(provider.isRunning?.(existing, context)).resolves.toBe(false);
+    await expect(provider.stop(existing, context)).rejects.toThrow(
+      "Managed computers are disabled",
+    );
+    await expect(provider.destroy(existing, context)).rejects.toThrow(
+      "Managed computers are disabled",
+    );
+    await expect(provider.listFiles(existing, ".", context)).rejects.toThrow();
+    await expect(createRunSandbox("docker", { enhancedLocal: true })).rejects.toThrow("local-vm");
+    expect(calls()).toEqual([]);
+  });
+
   it.concurrent("exposes page tools and sends saved login fills to the screen helper on stdin", async () => {
     const { provider, calls } = fakeCli({ "rakazo-1": { botId: "bot-a" } });
     const browser = new ComputerBrowserProvider({ sandbox: provider });

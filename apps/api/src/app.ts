@@ -286,7 +286,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     pool: created.pool,
   });
   const sandbox: SandboxProvider =
-    sandboxOverride ??
+    (env.enhancedLocal ? undefined : sandboxOverride) ??
     (await createRunSandbox(env.sandboxProvider, {
       ...env.sandboxOptions,
       supervisorUrl: env.sandboxSupervisorUrl,
@@ -364,6 +364,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       composio: composioOverride,
       pipedream: pipedreamOverride,
       connectors: connectorOverrides,
+      disableCloudAgents: env.enhancedLocal,
     },
   );
   const { mcpOAuth, mcp, pipedream, integrationSettings, stack, userCloudAgents } = connectors;
@@ -481,8 +482,9 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       if (!shutdown.signal.aborted) getLogger().error("mcp server arguments move failed", error);
     });
   // One provider instance so emulator launches and polls share the same Map.
-  const cloudAgent =
-    cloudAgentOverride !== undefined
+  const cloudAgent = env.enhancedLocal
+    ? null
+    : cloudAgentOverride !== undefined
       ? cloudAgentOverride
       : createCloudAgentConnection({
           CLOUD_AGENT_PROVIDER: env.cloudAgentProvider,
@@ -798,11 +800,13 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     await auditAuthResponse(path, ip, response);
     return response;
   });
-  mountLocalComputerHost(app, {
-    token: env.desktopStackToken,
-    sandboxProvider: env.sandboxProvider,
-    prisma,
-  });
+  if (!env.enhancedLocal) {
+    mountLocalComputerHost(app, {
+      token: env.desktopStackToken,
+      sandboxProvider: env.sandboxProvider,
+      prisma,
+    });
+  }
   if (userDeviceHub && userDevices) {
     mountUserDeviceRoutes(app, {
       prisma,

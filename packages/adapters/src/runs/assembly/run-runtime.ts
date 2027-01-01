@@ -181,6 +181,7 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
 
 /** Test stand-ins the API can put in place of the configured connectors. */
 export interface ConnectorRuntimeOverrides {
+  disableCloudAgents?: boolean;
   network?: RemoteConnectorDependencies;
   composio?: ComposioProvider;
   pipedream?: ManagedConnectorProvider;
@@ -266,10 +267,12 @@ export function createConnectorRuntime(
     ...(overrides.connectors ?? []),
   ]);
   integrationSettings.warmDirectories();
-  const userCloudAgents = new T3CodeConnections(prisma, mcpOAuth, {
-    ...network,
-    allowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
-  });
+  const userCloudAgents = overrides.disableCloudAgents
+    ? undefined
+    : new T3CodeConnections(prisma, mcpOAuth, {
+        ...network,
+        allowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
+      });
   return {
     mcpOAuth,
     mcpOAuthDefaults,
